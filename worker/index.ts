@@ -47,6 +47,6 @@ export default {
       return failure(401, 'No se pudo validar tu sesión. Volvé a ingresar.')
     }
     if (!members.includes(user)) return failure(403, 'Esta cuenta no tiene acceso al laboratorio.')
-    return serve(request, env, user, false)
+    return serve(request, env, user, false, new Set(members).size > 1)
   },
 }

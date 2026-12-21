@@ -45,6 +45,7 @@ export interface Approval {
 export interface State {
   user: string
   local: boolean
+  collaboration: boolean
   studies: Study[]
   entries: Entry[]
   files: Attachment[]

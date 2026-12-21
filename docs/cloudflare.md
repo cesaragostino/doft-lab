@@ -4,16 +4,18 @@ El primer piloto puede usar [workers.dev](https://developers.cloudflare.com/work
 
 ## Preparación
 
-Se necesita una cuenta con Zero Trust activado y permisos para administrar Workers, Access, D1 y R2. Revisá la facturación y los límites de cada servicio. Protegé con segundo factor la cuenta administradora y los buzones autorizados.
+Para un piloto personal elegí Workers Free y [Zero Trust Free](https://developers.cloudflare.com/cloudflare-one/setup/). Cloudflare puede solicitar los datos de pago al completar el alta del plan gratuito. Ingresalos personalmente en el panel de Cloudflare. Para este despliegue se necesitan permisos para administrar Workers, Access, D1 y Workers KV. Protegé con segundo factor la cuenta administradora y los buzones autorizados.
 
-1. Creá una base D1 y un contenedor [R2 privado](https://developers.cloudflare.com/r2/buckets/public-buckets/) exclusivos del laboratorio. Dejá desactivados el acceso público por `r2.dev` y los dominios del contenedor.
-2. Copiá `wrangler.example.jsonc` a `wrangler.jsonc` en el entorno privado de despliegue. Completá nombre e identificador de la base y nombre del contenedor. Conservá los enlaces `DB`, `BUCKET` y `ASSETS`, con `run_worker_first` activado y `preview_urls` desactivado. Dejá la configuración efectiva fuera de Git.
+El plan gratuito de [Workers](https://developers.cloudflare.com/workers/platform/pricing/) admite 100.000 solicitudes diarias. [D1](https://developers.cloudflare.com/d1/platform/limits/) permite 500 MB por base gratuita. Para los adjuntos, [Workers KV](https://developers.cloudflare.com/kv/platform/pricing/) incluye 1 GB por cuenta y 1.000 escrituras diarias. Al superar los límites gratuitos las operaciones afectadas pueden fallar. Revisá el plan y el consumo compartido con otras aplicaciones antes de desplegar.
+
+1. Creá una base D1 y un espacio de nombres de Workers KV exclusivos del laboratorio. La configuración de ejemplo utiliza KV para los adjuntos. El emulador local conserva su almacenamiento anterior. Si ya usás R2, mantené el enlace `BUCKET` en lugar de `ATTACHMENTS` hasta migrar y verificar todos los archivos.
+2. Copiá `wrangler.example.jsonc` a `wrangler.jsonc` en el entorno privado de despliegue. Completá el nombre e identificador de la base y el identificador del espacio KV. Conservá los enlaces `DB`, `ATTACHMENTS` y `ASSETS`, con `run_worker_first` activado y `preview_urls` desactivado. Dejá la configuración efectiva fuera de Git.
 3. Aplicá en la base remota las [migraciones de D1](https://developers.cloudflare.com/d1/reference/migrations/) pendientes, empezando por `migrations/0001_lab.sql`. Verificá las tablas de estudios, historial, entradas, archivos y aprobaciones.
 
 ## Primera publicación manual
 
 1. Elegí una revisión del código, instalá las dependencias bloqueadas con Node 22.13 o superior y ejecutá las tareas `test` y `build`. Desplegá manualmente mediante Wrangler desde la raíz con la configuración privada. Incluí `worker/index.ts` y los archivos compilados de `dist`. Excluí el servidor local, sus datos y la demostración.
-2. Antes de cargar datos, comprobá que el Worker sin configurar responde **503** incluso en la portada. En el panel del Worker, activá [Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) para **All traffic**. Esto cubre producción, rutas alternativas y vistas previas. Configurá [One-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/) y una política **Allow** limitada a direcciones exactas. Para uso individual empezá sólo con tu correo.
+2. Antes de cargar datos, comprobá que el Worker sin configurar responde **503** incluso en la portada. En el panel del Worker, activá [Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) para **All traffic**. Esto cubre producción, rutas alternativas y vistas previas. En Zero Trust, agregá en Integrations → Identity providers el método [One-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/). Seleccionalo como único método de esta aplicación y aplicá una sola política **Allow** limitada a la dirección exacta del titular. Evitá las reglas de dominio completo y cualquier regla de acceso general. Comprobá que la cuenta del laboratorio sea la única permitida antes de subir datos.
 3. En los [secretos de ejecución del Worker](https://developers.cloudflare.com/workers/configuration/secrets/) guardá estos tres valores. Mantenelos fuera del navegador, el código y la compilación pública.
 
 | Nombre | Valor |
@@ -28,7 +30,7 @@ El Worker valida firma, emisor, audiencia y cuenta. Una solicitud que llega al W
 
 - Entrá con una cuenta permitida. Creá un estudio, una nota y un adjunto pequeño. Recargá y comprobá la persistencia. El límite de la aplicación es **20 MiB por archivo**.
 - Desde una ventana privada sin sesión, probá la portada, `/api/state` y el enlace directo del adjunto. Repetí con una dirección ajena a la lista y en las direcciones alternativas habilitadas. Ninguna debe revelar contenido. Si algo queda abierto, desactivá la ruta y corregí la configuración antes de continuar.
-- Todos los invitados comparten el espacio. Para retirar acceso, actualizá ambas listas, revocá las sesiones y repetí la prueba. Antes de usar material real, ensayá la restauración de una copia privada de D1 y de los objetos R2.
+- Todos los invitados comparten el espacio. Para retirar acceso, actualizá ambas listas, revocá las sesiones y repetí la prueba. Antes de usar material real, ensayá la restauración de una copia privada de D1 y de los adjuntos KV.
 
 ## Automatización y dominio opcionales
 

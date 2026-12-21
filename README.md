@@ -21,14 +21,14 @@ Para empezar con un espacio vacío, ejecutá `npm run dev` en otra terminal y ab
 | --- | --- | --- |
 | Local | Una identidad local, sin login | `.wrangler/localapp/` |
 | Demo | Una identidad local, sin login | `.wrangler/demo/` |
-| Colaboración opcional | Cloudflare Access y lista de correos | D1 y R2 propios de ese espacio |
+| Colaboración opcional | Cloudflare Access y lista de correos | D1 y Workers KV propios de ese espacio |
 
 Los servicios locales escuchan en `127.0.0.1`. Cualquier persona o programa con acceso al servicio en ese equipo puede leer o escribir. La aplicación no añade cifrado al disco. Evitá exponer esos puertos o reenviarlos a Internet.
 
 ## Cómo se trabaja
 
 - **Estudios.** Escribí la pregunta, la intuición y, cuando lo tengas, el criterio para evaluar la idea. Cada edición genera otra versión. Podés revisar las anteriores y sus aprobaciones en Historial.
-- **Acuerdo.** El laboratorio local crea estudios individuales. En el despliegue privado podés elegir al crear el estudio. Si es conjunto, dos cuentas distintas deben aprobar la misma versión para registrar experimentos o hallazgos. Mientras tanto se puede discutir con notas, hipótesis y comentarios. Una edición, incluso un cambio de estado, requiere renovar el acuerdo. Las aprobaciones registran la identidad y la fecha.
+- **Acuerdo.** El laboratorio local crea estudios individuales. Con una sola cuenta habilitada, los estudios de la nube también son individuales. Cuando haya dos o más cuentas autorizadas, podés elegir el tipo al crear cada estudio. Si es conjunto, dos cuentas distintas deben aprobar la misma versión para registrar experimentos o hallazgos. Mientras tanto se puede discutir con notas, hipótesis y comentarios. Una edición, incluso un cambio de estado, requiere renovar el acuerdo. Las aprobaciones registran la identidad y la fecha.
 - **Bitácora.** Una entrada queda vinculada a la versión vigente. Para corregir un resultado, agregá otra entrada. Podés usar Markdown, tablas y ecuaciones como `$t_B=f(t_A)$`.
 - **Archivos.** Adjuntá figuras o datos seleccionados y citalos desde el editor. Se admiten PNG, JPEG, WebP, PDF, CSV, TXT, Markdown, JSON, ZIP y NPZ de hasta 20 MiB cada uno. El laboratorio no se conecta al servidor de simulación.
 - **Búsqueda.** Usá ⌘K o Ctrl+K para buscar en estudios, entradas y archivos. Los estudios fijados y el idioma se guardan en ese navegador.
@@ -43,7 +43,7 @@ Para respaldar el espacio local completo, detené el servicio y copiá toda la c
 
 ## Colaboración privada
 
-Seguí la [guía de despliegue y verificación](docs/cloudflare.md). **Todos los miembros de una instancia pueden leer todos sus estudios y adjuntos y editar sus protocolos**, incluidos los individuales. Usá una instancia independiente con base y almacenamiento propios para cada grupo con acceso diferente. El laboratorio personal queda separado. El repositorio público no despliega la aplicación automáticamente.
+Seguí la [guía de despliegue y verificación](docs/cloudflare.md). **Todos los miembros de una instancia pueden leer todos sus estudios y adjuntos y editar sus protocolos**, incluidos los individuales. Usá una instancia independiente con base y almacenamiento propios para cada grupo con acceso diferente. El laboratorio personal queda separado. Los adjuntos del piloto usan [Workers KV](https://developers.cloudflare.com/kv/platform/pricing/), con 1 GB incluido por cuenta en Workers Free. El límite por adjunto de la aplicación se mantiene en 20 MiB. El repositorio público no despliega la aplicación automáticamente.
 
 ## Comprobaciones
 

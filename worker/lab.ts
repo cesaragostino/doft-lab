@@ -3,7 +3,8 @@ import type { Approval, Attachment, Entry, State, Study } from '../shared.ts'
 
 export interface LabEnv {
   DB: D1Database
-  BUCKET: R2Bucket
+  BUCKET?: R2Bucket
+  ATTACHMENTS?: KVNamespace
   ASSETS: Fetcher
 }
 
@@ -83,7 +84,7 @@ async function readBody(request: Request, multipart = false) {
   throw failure(400, 'No se pudo leer el contenido.')
 }
 
-async function state(env: LabEnv, user: string, local: boolean) {
+async function state(env: LabEnv, user: string, local: boolean, collaboration: boolean) {
   const result = await env.DB.batch([
     env.DB.prepare('SELECT * FROM studies ORDER BY updatedAt DESC, id'),
     env.DB.prepare('SELECT * FROM entries ORDER BY createdAt DESC, id'),
@@ -99,12 +100,18 @@ async function state(env: LabEnv, user: string, local: boolean) {
     Study[],
     Approval[],
   ]
-  return json({ user, local, studies, entries, files, history, approvals })
+  return json({ user, local, collaboration, studies, entries, files, history, approvals })
 }
 
 const conflict = () => failure(409, 'El estudio cambió. Recargá y revisá la nueva versión.')
 
-async function saveStudy(request: Request, db: D1Database, user: string, studyId?: string) {
+async function saveStudy(
+  request: Request,
+  db: D1Database,
+  user: string,
+  studyId?: string,
+  collaboration = false,
+) {
   const data = await readBody(request)
   const title = text(data.title, 160)
   const question = text(data.question, 12000)
@@ -113,6 +120,9 @@ async function saveStudy(request: Request, db: D1Database, user: string, studyId
   const now = new Date().toISOString()
   if (!studyId) {
     const id = crypto.randomUUID()
+    if (data.joint === true && !collaboration) {
+      return failure(400, 'Un estudio conjunto necesita dos cuentas habilitadas.')
+    }
     const joint = data.joint === true ? 1 : 0
     await db
       .prepare(
@@ -252,7 +262,12 @@ async function upload(request: Request, env: LabEnv, user: string) {
   const id = crypto.randomUUID()
   const key = storageKey(id)
   const createdAt = new Date().toISOString()
-  await env.BUCKET.put(key, file)
+  // One immutable key per file. A deployment uses either KV or R2, never both.
+  if (Boolean(env.ATTACHMENTS) === Boolean(env.BUCKET)) {
+    return failure(503, 'Revisá la configuración del almacenamiento de adjuntos.')
+  }
+  if (env.ATTACHMENTS) await env.ATTACHMENTS.put(key, file.stream())
+  else await env.BUCKET!.put(key, file)
   try {
     await env.DB.prepare(
       'INSERT INTO files (id, studyId, name, size, author, createdAt) VALUES (?,?,?,?,?,?)',
@@ -260,7 +275,7 @@ async function upload(request: Request, env: LabEnv, user: string) {
       .bind(id, studyId, name, file.size, user, createdAt)
       .run()
   } catch (error) {
-    await env.BUCKET.delete(key)
+    await (env.ATTACHMENTS ?? env.BUCKET!).delete(key)
     throw error
   }
   return json({ id, studyId, name, size: file.size, author: user, createdAt }, 201)
@@ -270,14 +285,17 @@ async function download(env: LabEnv, id: string) {
   const meta = await env.DB.prepare('SELECT name FROM files WHERE id=?')
     .bind(id)
     .first<{ name: string }>()
-  const file = meta && (await env.BUCKET.get(storageKey(id)))
-  if (!file || !meta) return failure(404, 'Archivo no disponible.')
+  if (!meta) return failure(404, 'Archivo no disponible.')
+  const body = env.ATTACHMENTS
+    ? await env.ATTACHMENTS.get(storageKey(id), 'stream')
+    : (await env.BUCKET?.get(storageKey(id)))?.body
+  if (!body) return failure(404, 'Archivo no disponible.')
   const type = imageTypes[extension(meta.name)]
   const encoded = encodeURIComponent(meta.name).replace(
     /['()*]/g,
     (c) => '%' + c.charCodeAt(0).toString(16),
   )
-  return new Response(file.body, {
+  return new Response(body, {
     headers: {
       ...headers,
       'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; sandbox",
@@ -292,6 +310,7 @@ export async function serve(
   env: LabEnv,
   user: string,
   local: boolean,
+  collaboration = false,
 ): Promise<Response> {
   const url = new URL(request.url)
   const path = url.pathname
@@ -306,8 +325,9 @@ export async function serve(
       for (const [key, value] of Object.entries(headers)) response.headers.set(key, value)
       return response
     }
-    if (method === 'GET' && path === '/api/state') return await state(env, user, local)
-    if (method === 'POST' && path === '/api/studies') return await saveStudy(request, env.DB, user)
+    if (method === 'GET' && path === '/api/state') return await state(env, user, local, collaboration)
+    if (method === 'POST' && path === '/api/studies')
+      return await saveStudy(request, env.DB, user, undefined, collaboration)
     if (method === 'POST' && path === '/api/entries') return await addEntry(request, env.DB, user)
     if (method === 'POST' && path === '/api/files') return await upload(request, env, user)
     const study = path.match(/^\/api\/studies\/([\w-]+)(\/approvals)?$/)

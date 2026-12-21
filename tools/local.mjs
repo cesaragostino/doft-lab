@@ -27,7 +27,9 @@ writeFileSync(
         migrations_dir: './migrations',
       },
     ],
-    r2_buckets: [{ binding: 'BUCKET', bucket_name: 'files-' + mode }],
+    ...(smoke
+      ? { kv_namespaces: [{ binding: 'ATTACHMENTS', id: 'smoke-files' }] }
+      : { r2_buckets: [{ binding: 'BUCKET', bucket_name: 'files-' + mode }] }),
   }),
 )
 const common = ['--config', config, '--local', '--persist-to', dir]

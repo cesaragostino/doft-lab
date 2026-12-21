@@ -124,7 +124,11 @@ test('Access verifies signed app identity, allowlist, audience and expiration', 
       env,
     )
   }
-  assert.equal((await (await session()).json()).user, 'one@example.org')
+  const initial = await (await session()).json()
+  assert.equal(initial.user, 'one@example.org')
+  assert.equal(initial.collaboration, true)
+  env.ALLOWED_EMAILS = 'one@example.org, ONE@example.org'
+  assert.equal((await (await session()).json()).collaboration, false)
   assert.equal((await session({ email: 'not-on-list@example.org' })).status, 403)
   assert.equal((await session({ type: 'org' })).status, 403)
   assert.equal((await session({ aud: ['other-app'] })).status, 401)
@@ -183,7 +187,9 @@ test('journal entries are linked, validated, immutable and server-attributed', a
 
 test('joint experiments and findings require two different people on the same revision', async (t) => {
   const { api, request, env, state } = fixtures(t)
-  const { id } = await (await api('/api/studies', 'POST', { ...study, joint: true })).json()
+  const makeJoint = () => request('/api/studies', 'POST', { ...study, joint: true })
+  assert.equal((await serve(makeJoint(), env, 'one@example.org', false, false)).status, 400)
+  const { id } = await (await serve(makeJoint(), env, 'one@example.org', false, true)).json()
   const path = '/api/studies/' + id
   const post = (kind, revision = 1) =>
     api('/api/entries', 'POST', {
@@ -215,6 +221,31 @@ test('joint experiments and findings require two different people on the same re
     data.entries.map((e) => e.revision),
     [1, 1, 1],
   )
+})
+
+test('personal lab stores and retrieves immutable attachments from KV without R2', async (t) => {
+  const { api, env } = fixtures(t)
+  delete env.BUCKET
+  const kv = new Map()
+  env.ATTACHMENTS = {
+    put: async (key, value) => kv.set(key, await new Response(value).arrayBuffer()),
+    get: async (key, format) => {
+      assert.equal(format, 'stream')
+      return new Response(kv.get(key)).body
+    },
+    delete: async (key) => kv.delete(key),
+  }
+  const { id } = await (await api('/api/studies', 'POST', study)).json()
+  for (const data of ['one', 'two']) {
+    const form = new FormData()
+    form.set('studyId', id)
+    form.set('file', new File([data], 'example.csv'))
+    const upload = await api('/api/files', 'POST', form)
+    assert.equal(upload.status, 201)
+    const result = await api('/api/files/' + (await upload.json()).id)
+    assert.equal(await result.text(), data)
+  }
+  assert.equal(kv.size, 2)
 })
 
 test('only approved file types are stored, private downloads ignore the supplied MIME type', async (t) => {

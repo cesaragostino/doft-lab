@@ -23,7 +23,7 @@ export function Editor({
   const [body, setBody] = useState(edit?.question ?? '')
   const [topic, setTopic] = useState(edit?.topic ?? '')
   const [status, setStatus] = useState<Status>(edit?.status ?? 'idea')
-  const [joint, setJoint] = useState(!!edit?.joint || !lab.data.local)
+  const [joint, setJoint] = useState(edit ? !!edit.joint : lab.data.collaboration)
   const selected = lab.studies.find((s) => s.id === studyId)
   const [kind, setKind] = useState<Kind>(panel.mode === 'entry' && panel.finding ? 'finding' : 'note')
   const blocked =
@@ -211,7 +211,7 @@ export function Editor({
                   </>
                 )}
               </div>
-              {editor === 'study' && !edit && !lab.data.local && (
+              {editor === 'study' && !edit && lab.data.collaboration && (
                 <label>
                   {t('Acuerdo del estudio', 'Study agreement')}
                   <select
