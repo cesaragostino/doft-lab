@@ -1,0 +1,324 @@
+import { kinds, statuses, verdicts } from '../shared.ts'
+import type { Approval, Attachment, Entry, State, Study } from '../shared.ts'
+
+export interface LabEnv {
+  DB: D1Database
+  BUCKET: R2Bucket
+  ASSETS: Fetcher
+}
+
+const maxFile = 20 * 1024 * 1024
+const headers = {
+  'Cache-Control': 'private, no-store',
+  'Content-Security-Policy':
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'X-Frame-Options': 'DENY',
+}
+
+export function failure(status: number, error: string) {
+  return Response.json({ error }, { status, headers })
+}
+
+function json(value: Study | State | Approval | Attachment | Entry, status = 200) {
+  return Response.json(value, { status, headers })
+}
+
+function text(value: unknown, limit: number, optional = false): string {
+  const s = typeof value === 'string' ? value.trim() : ''
+  if ((!s && !optional) || typeof value !== 'string' || s.length > limit || s.includes('\0')) {
+    throw failure(400, 'Revisá los campos y su longitud.')
+  }
+  return s
+}
+
+function option<T extends string>(value: unknown, options: readonly T[]): T {
+  if (typeof value === 'string' && options.includes(value as T)) return value as T
+  throw failure(400, 'Opción no válida.')
+}
+
+function revision(value: unknown) {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return value
+  throw failure(400, 'Versión no válida.')
+}
+
+// Bound both ordinary requests and requests without a declared length.
+async function readBody(request: Request, multipart: true): Promise<FormData>
+async function readBody(request: Request, multipart?: false): Promise<Record<string, unknown>>
+async function readBody(request: Request, multipart = false) {
+  const type = request.headers.get('Content-Type') || ''
+  const expected = multipart ? 'multipart/form-data' : 'application/json'
+  if (type.split(';')[0].trim().toLowerCase() !== expected) throw failure(415, 'Formato no admitido.')
+  const limit = multipart ? maxFile + 64 * 1024 : 320 * 1024
+  const tooBig = failure(413, 'El contenido supera el límite de tamaño.')
+  if (Number(request.headers.get('Content-Length')) > limit) throw tooBig
+  const reader = request.body?.getReader()
+  if (!reader) throw failure(400, 'Solicitud vacía.')
+  let bytes = 0
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const chunk = await reader.read()
+      if (chunk.done) return controller.close()
+      bytes += chunk.value.byteLength
+      if (bytes > limit) {
+        controller.error(tooBig)
+        return reader.cancel()
+      }
+      controller.enqueue(chunk.value)
+    },
+    cancel() {
+      return reader.cancel()
+    },
+  })
+  const body = new Response(stream, { headers: { 'Content-Type': type } })
+  try {
+    if (multipart) return await body.formData()
+    const data: unknown = await body.json()
+    if (data && typeof data === 'object' && !Array.isArray(data)) return data as Record<string, unknown>
+  } catch {
+    if (bytes > limit) throw tooBig
+  }
+  throw failure(400, 'No se pudo leer el contenido.')
+}
+
+async function state(env: LabEnv, user: string, local: boolean) {
+  const result = await env.DB.batch([
+    env.DB.prepare('SELECT * FROM studies ORDER BY updatedAt DESC, id'),
+    env.DB.prepare('SELECT * FROM entries ORDER BY createdAt DESC, id'),
+    env.DB.prepare('SELECT * FROM files ORDER BY createdAt DESC, id'),
+    env.DB.prepare('SELECT * FROM history ORDER BY updatedAt DESC, id, revision DESC'),
+    env.DB.prepare('SELECT * FROM approvals ORDER BY createdAt DESC, author'),
+  ])
+  // A single D1 transaction keeps all five lists on the same revision.
+  const [studies, entries, files, history, approvals] = result.map((row) => row.results) as unknown as [
+    Study[],
+    Entry[],
+    Attachment[],
+    Study[],
+    Approval[],
+  ]
+  return json({ user, local, studies, entries, files, history, approvals })
+}
+
+const conflict = () => failure(409, 'El estudio cambió. Recargá y revisá la nueva versión.')
+
+async function saveStudy(request: Request, db: D1Database, user: string, studyId?: string) {
+  const data = await readBody(request)
+  const title = text(data.title, 160)
+  const question = text(data.question, 12000)
+  const topic = text(data.topic, 80, true)
+  const status = option(data.status, statuses)
+  const now = new Date().toISOString()
+  if (!studyId) {
+    const id = crypto.randomUUID()
+    const joint = data.joint === true ? 1 : 0
+    await db
+      .prepare(
+        'INSERT INTO studies (id, title, question, topic, status, createdAt, updatedAt, author, revision, joint) VALUES (?,?,?,?,?,?,?,?,1,?)',
+      )
+      .bind(id, title, question, topic, status, now, now, user, joint)
+      .run()
+    return json(
+      {
+        id,
+        title,
+        question,
+        topic,
+        status,
+        createdAt: now,
+        updatedAt: now,
+        author: user,
+        revision: 1,
+        joint,
+      },
+      201,
+    )
+  }
+
+  // Both statements are guarded by the same revision, in one atomic D1 batch.
+  const expected = revision(data.revision)
+  const [, updated] = await db.batch<Study>([
+    db
+      .prepare('INSERT INTO history SELECT * FROM studies WHERE id=? AND revision=?')
+      .bind(studyId, expected),
+    db
+      .prepare(
+        'UPDATE studies SET title=?, question=?, topic=?, status=?, updatedAt=?, author=?, revision=revision+1 WHERE id=? AND revision=? RETURNING *',
+      )
+      .bind(title, question, topic, status, now, user, studyId, expected),
+  ])
+  if (!updated.results.length) return conflict()
+  return json(updated.results[0])
+}
+
+async function approve(request: Request, db: D1Database, user: string, id: string) {
+  const current = revision((await readBody(request)).revision)
+  const createdAt = new Date().toISOString()
+  const result = await db
+    .prepare(
+      `INSERT INTO approvals (studyId, revision, author, createdAt)
+    SELECT id, revision, ?, ? FROM studies WHERE id=? AND revision=?
+    ON CONFLICT(studyId, revision, author) DO NOTHING RETURNING *`,
+    )
+    .bind(user, createdAt, id, current)
+    .first<Approval>()
+  if (!result) return failure(409, 'La versión cambió o ya la aprobaste. Recargá el estudio.')
+  return json(result, 201)
+}
+
+async function requireStudy(db: D1Database, id: string) {
+  if (!(await db.prepare('SELECT id FROM studies WHERE id=?').bind(id).first())) {
+    throw failure(404, 'No se encontró el estudio.')
+  }
+}
+
+async function addEntry(request: Request, db: D1Database, user: string) {
+  const data = await readBody(request)
+  const studyId = text(data.studyId, 64)
+  const title = text(data.title, 160)
+  const body = text(data.body, 50000)
+  const kind = option(data.kind, kinds)
+  const verdict = kind === 'finding' ? option(data.verdict, verdicts) : null
+  if (kind !== 'finding' && data.verdict != null)
+    return failure(400, 'El resultado sólo corresponde a hallazgos.')
+  const expected = revision(data.revision)
+  const id = crypto.randomUUID()
+  const createdAt = new Date().toISOString()
+  // Check revision and both approvals in the insert itself, including concurrent edits.
+  const needsAgreement = kind === 'experiment' || kind === 'finding'
+  const saved = await db
+    .prepare(
+      `INSERT INTO entries (id, studyId, title, body, kind, verdict, author, createdAt, revision)
+    SELECT ?, s.id, ?, ?, ?, ?, ?, ?, s.revision FROM studies s
+    WHERE s.id=? AND s.revision=? AND (s.joint=0 OR ?=0 OR
+      (SELECT COUNT(*) FROM approvals a WHERE a.studyId=s.id AND a.revision=s.revision) >= 2)
+    RETURNING *`,
+    )
+    .bind(id, title, body, kind, verdict, user, createdAt, studyId, expected, Number(needsAgreement))
+    .first<Entry>()
+  if (!saved) {
+    const study = await db
+      .prepare('SELECT revision FROM studies WHERE id=?')
+      .bind(studyId)
+      .first<Study>()
+    if (!study) return failure(404, 'No se encontró el estudio.')
+    if (study.revision !== expected) return conflict()
+    return failure(409, 'Faltan dos aprobaciones distintas para habilitar esta versión del estudio.')
+  }
+  return json(saved, 201)
+}
+
+const imageTypes: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+}
+const extension = (name: string) => name.split('.').pop()!.toLowerCase()
+const storageKey = (id: string) => 'attachments/' + id
+
+async function upload(request: Request, env: LabEnv, user: string) {
+  const data = await readBody(request, true)
+  const studyId = text(data.get('studyId'), 64)
+  const file = data.get('file')
+  if (!file || typeof file === 'string' || file.size < 1)
+    return failure(400, 'Falta el archivo o está vacío.')
+  if (file.size > maxFile) return failure(413, 'El archivo supera 20 MiB.')
+  const name = text(file.name, 240).normalize('NFC')
+  if (
+    /[\/\\\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(name) ||
+    !/^.+\.(png|jpe?g|webp|pdf|csv|txt|md|json|zip|npz)$/i.test(name)
+  ) {
+    return failure(400, 'Nombre o tipo de archivo no permitido.')
+  }
+
+  // Never trust a caller-provided Content-Type for a same-origin preview.
+  const ext = extension(name)
+  if (imageTypes[ext]) {
+    const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer())
+    const starts = (...signature: number[]) => signature.every((x, i) => bytes[i] === x)
+    const valid =
+      ext === 'png'
+        ? starts(137, 80, 78, 71, 13, 10, 26, 10)
+        : ext === 'webp'
+          ? starts(82, 73, 70, 70) && String.fromCharCode(...bytes.slice(8)) === 'WEBP'
+          : starts(255, 216, 255)
+    if (!valid) return failure(400, 'El contenido de la imagen no coincide con su extensión.')
+  }
+
+  await requireStudy(env.DB, studyId)
+  const id = crypto.randomUUID()
+  const key = storageKey(id)
+  const createdAt = new Date().toISOString()
+  await env.BUCKET.put(key, file)
+  try {
+    await env.DB.prepare(
+      'INSERT INTO files (id, studyId, name, size, author, createdAt) VALUES (?,?,?,?,?,?)',
+    )
+      .bind(id, studyId, name, file.size, user, createdAt)
+      .run()
+  } catch (error) {
+    await env.BUCKET.delete(key)
+    throw error
+  }
+  return json({ id, studyId, name, size: file.size, author: user, createdAt }, 201)
+}
+
+async function download(env: LabEnv, id: string) {
+  const meta = await env.DB.prepare('SELECT name FROM files WHERE id=?')
+    .bind(id)
+    .first<{ name: string }>()
+  const file = meta && (await env.BUCKET.get(storageKey(id)))
+  if (!file || !meta) return failure(404, 'Archivo no disponible.')
+  const type = imageTypes[extension(meta.name)]
+  const encoded = encodeURIComponent(meta.name).replace(
+    /['()*]/g,
+    (c) => '%' + c.charCodeAt(0).toString(16),
+  )
+  return new Response(file.body, {
+    headers: {
+      ...headers,
+      'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; sandbox",
+      'Content-Type': type || 'application/octet-stream',
+      'Content-Disposition': (type ? 'inline' : 'attachment') + "; filename*=UTF-8''" + encoded,
+    },
+  })
+}
+
+export async function serve(
+  request: Request,
+  env: LabEnv,
+  user: string,
+  local: boolean,
+): Promise<Response> {
+  const url = new URL(request.url)
+  const path = url.pathname
+  const method = request.method
+  try {
+    if (method !== 'GET' && method !== 'HEAD' && request.headers.get('Origin') !== url.origin) {
+      return failure(403, 'Origen no permitido.')
+    }
+    if (path !== '/api' && !path.startsWith('/api/')) {
+      const asset = await env.ASSETS.fetch(request)
+      const response = new Response(asset.body, asset)
+      for (const [key, value] of Object.entries(headers)) response.headers.set(key, value)
+      return response
+    }
+    if (method === 'GET' && path === '/api/state') return await state(env, user, local)
+    if (method === 'POST' && path === '/api/studies') return await saveStudy(request, env.DB, user)
+    if (method === 'POST' && path === '/api/entries') return await addEntry(request, env.DB, user)
+    if (method === 'POST' && path === '/api/files') return await upload(request, env, user)
+    const study = path.match(/^\/api\/studies\/([\w-]+)(\/approvals)?$/)
+    if (study && method === 'PUT' && !study[2]) return await saveStudy(request, env.DB, user, study[1])
+    if (study && method === 'POST' && study[2]) return await approve(request, env.DB, user, study[1])
+    const file = path.match(/^\/api\/files\/([\w-]+)$/)
+    if (method === 'GET' && file) return await download(env, file[1])
+    return failure(404, 'Ruta no disponible.')
+  } catch (error) {
+    if (error instanceof Response) return error
+    // Avoid logging input data, Access tokens or raw database errors.
+    return failure(500, 'No se pudo completar la operación.')
+  }
+}

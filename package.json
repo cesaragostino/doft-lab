@@ -1,0 +1,42 @@
+{
+  "name": "doft-lab",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "npm run check && vite build",
+    "check": "tsc --noEmit && tsc -p tsconfig.worker.json --noEmit",
+    "dev": "node tools/local.mjs",
+    "demo": "node tools/local.mjs --demo",
+    "dev:smoke": "node tools/local.mjs --smoke",
+    "test:ui": "node tools/smoke.mjs",
+    "test": "node --experimental-strip-types --test tests/*.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "jose": "^6.3.1",
+    "katex": "^0.19.1",
+    "lucide-react": "^1.94.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "rehype-katex": "^7.0.1",
+    "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0"
+  },
+  "overrides": { "katex": "$katex" },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "playwright-core": "^1.66.1",
+    "prettier": "^3.10.3",
+    "typescript": "5.9",
+    "vite": "^8.4.5",
+    "wrangler": "^4.176.2"
+  }
+}

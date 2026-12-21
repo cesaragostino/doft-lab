@@ -1,0 +1,241 @@
+// Local integration checks. Real SQLite schema and queries, in-memory bucket, no network.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { exportJWK, generateKeyPair, SignJWT } from 'jose'
+import worker from '../worker/index.ts'
+import local from '../worker/local.ts'
+import { serve } from '../worker/lab.ts'
+
+const origin = 'http://localhost:8787'
+const study = { title: 'Test', question: 'What changes?', topic: 'Time', status: 'idea' }
+const config = {
+  ACCESS_TEAM_DOMAIN: 'lab-test.cloudflareaccess.com',
+  ALLOWED_EMAILS: 'one@example.org,two@example.org',
+  ACCESS_AUD: 'test-audience',
+}
+
+function fixtures(t) {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  db.exec(readFileSync(new URL('../migrations/0001_lab.sql', import.meta.url), 'utf8'))
+  db.exec(readFileSync(new URL('../migrations/0002_joint.sql', import.meta.url), 'utf8'))
+  const DB = {
+    prepare(sql) {
+      const stmt = db.prepare(sql)
+      let args = []
+      return {
+        bind(...params) {
+          args = params
+          return this
+        },
+        first: () => stmt.get(...args) ?? null,
+        all: () => ({ results: stmt.all(...args) }),
+        run: () => stmt.run(...args),
+      }
+    },
+    batch(statements) {
+      db.exec('BEGIN')
+      try {
+        const result = statements.map((s) => s.all())
+        db.exec('COMMIT')
+        return result
+      } catch (error) {
+        db.exec('ROLLBACK')
+        throw error
+      }
+    },
+  }
+  const stored = new Map()
+  const BUCKET = {
+    put(key, file) {
+      stored.set(key, file)
+    },
+    delete(key) {
+      stored.delete(key)
+    },
+    get(key) {
+      return stored.has(key) ? { body: stored.get(key).stream() } : null
+    },
+  }
+  const ASSETS = { fetch: () => new Response('app') }
+  const env = { DB, BUCKET, ASSETS, ...config }
+
+  function request(path, method = 'GET', data, overrides = {}) {
+    const headers = { Host: 'localhost:8787', Origin: origin, ...overrides }
+    let body = data
+    if (data !== undefined && !(data instanceof FormData)) {
+      body = JSON.stringify(data)
+      headers['Content-Type'] = 'application/json'
+    }
+    return new Request(origin + path, { method, headers, body })
+  }
+  const api = (...args) => local.fetch(request(...args), env)
+  const state = async () => (await api('/api/state')).json()
+  return { env, request, api, state, stored }
+}
+
+test('production denies unauthenticated access including HTML and files', async (t) => {
+  const { request, env, api } = fixtures(t)
+  for (const path of ['/', '/api/state', '/api/files/some-id']) {
+    assert.equal((await worker.fetch(request(path), {})).status, 503)
+    const spoofed = request(path, 'GET', undefined, {
+      'Cf-Access-Authenticated-User-Email': 'one@example.org',
+    })
+    assert.equal((await worker.fetch(spoofed, env)).status, 401)
+  }
+  assert.equal((await local.fetch(new Request('https://lab.example.org/'), env)).status, 403)
+  assert.equal((await api('/', 'GET', undefined, { Host: 'lab.example.org' })).status, 403)
+  assert.equal(
+    (await api('/api/studies', 'POST', study, { Origin: 'https://other.example.org' })).status,
+    403,
+  )
+  const r = await api('/')
+  assert.match(r.headers.get('Cache-Control'), /no-store/)
+  assert.match(r.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/)
+})
+
+test('Access verifies signed app identity, allowlist, audience and expiration', async (t) => {
+  const { request, env } = fixtures(t)
+  const { privateKey, publicKey } = await generateKeyPair('RS256')
+  const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' }
+  const issuer = 'https://' + env.ACCESS_TEAM_DOMAIN
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.equal(String(url), issuer + '/cdn-cgi/access/certs')
+    return Response.json({ keys: [jwk] })
+  })
+  async function session(overrides = {}) {
+    const claims = {
+      type: 'app',
+      email: 'one@example.org',
+      sub: 'user',
+      iss: issuer,
+      aud: [env.ACCESS_AUD],
+      exp: Math.floor(Date.now() / 1000) + 120,
+      ...overrides,
+    }
+    const token = await new SignJWT(claims)
+      .setProtectedHeader({ alg: 'RS256', kid: 'test' })
+      .setIssuedAt()
+      .sign(privateKey)
+    return worker.fetch(
+      request('/api/state', 'GET', undefined, { 'Cf-Access-Jwt-Assertion': token }),
+      env,
+    )
+  }
+  assert.equal((await (await session()).json()).user, 'one@example.org')
+  assert.equal((await session({ email: 'not-on-list@example.org' })).status, 403)
+  assert.equal((await session({ type: 'org' })).status, 403)
+  assert.equal((await session({ aud: ['other-app'] })).status, 401)
+  assert.equal((await session({ exp: 1 })).status, 401)
+  assert.equal((await session({ iss: 'https://another.cloudflareaccess.com' })).status, 401)
+})
+
+test('edits are atomic and approvals remain bound to the exact revision', async (t) => {
+  const { api, request, env, state } = fixtures(t)
+  const created = await (await api('/api/studies', 'POST', { ...study, author: 'someone' })).json()
+  assert.equal(created.author, 'local@localhost')
+  const path = '/api/studies/' + created.id
+  const approve = path + '/approvals'
+  assert.equal((await api(approve, 'POST', { revision: 1 })).status, 201)
+  assert.equal((await api(approve, 'POST', { revision: 1 })).status, 409)
+  assert.equal(
+    (await serve(request(approve, 'POST', { revision: 1 }), env, 'two@example.org', false)).status,
+    201,
+  )
+  const next = { ...study, title: 'Update', revision: 1 }
+  assert.equal((await api(path, 'PUT', next)).status, 200)
+  assert.equal((await api(path, 'PUT', next)).status, 409)
+  assert.equal((await api(approve, 'POST', { revision: 1 })).status, 409)
+  const { studies, approvals, history } = await state()
+  assert.equal(studies[0].revision, 2)
+  assert.deepEqual(history, [created])
+  assert.deepEqual(
+    approvals.map((a) => a.revision),
+    [1, 1],
+  )
+})
+
+test('journal entries are linked, validated, immutable and server-attributed', async (t) => {
+  const { api, state } = fixtures(t)
+  const { id } = await (await api('/api/studies', 'POST', study)).json()
+  const entry = {
+    studyId: id,
+    revision: 1,
+    kind: 'finding',
+    title: 'Notes',
+    body: 'A',
+    verdict: 'inconclusive',
+  }
+  const post = (data) => api('/api/entries', 'POST', data)
+  assert.equal((await post({ ...entry, verdict: null })).status, 400)
+  assert.equal((await post({ ...entry, studyId: 'invalid' })).status, 404)
+  assert.equal((await post({ ...entry, title: 'x'.repeat(161) })).status, 400)
+  assert.equal((await post({ ...entry, body: 'x'.repeat(400000) })).status, 413)
+  assert.equal((await post(entry)).status, 201)
+  assert.equal((await api('/api/entries', 'PUT', entry)).status, 404)
+  const { entries } = await state()
+  assert.equal(entries.length, 1)
+  assert.equal(entries[0].author, 'local@localhost')
+  assert.equal(entries[0].studyId, id)
+})
+
+test('joint experiments and findings require two different people on the same revision', async (t) => {
+  const { api, request, env, state } = fixtures(t)
+  const { id } = await (await api('/api/studies', 'POST', { ...study, joint: true })).json()
+  const path = '/api/studies/' + id
+  const post = (kind, revision = 1) =>
+    api('/api/entries', 'POST', {
+      studyId: id,
+      kind,
+      revision,
+      title: 'Test',
+      body: 'Test',
+      verdict: kind === 'finding' ? 'inconclusive' : null,
+    })
+  assert.equal((await post('hypothesis')).status, 201)
+  assert.equal((await post('experiment')).status, 409)
+  assert.equal((await api(path + '/approvals', 'POST', { revision: 1 })).status, 201)
+  assert.equal((await api(path + '/approvals', 'POST', { revision: 1 })).status, 409)
+  assert.equal((await post('finding')).status, 409)
+  assert.equal(
+    (await serve(request(path + '/approvals', 'POST', { revision: 1 }), env, 'two@example.org', false))
+      .status,
+    201,
+  )
+  assert.equal((await post('experiment')).status, 201)
+  assert.equal((await post('finding')).status, 201)
+  assert.equal((await api(path, 'PUT', { ...study, revision: 1, joint: false })).status, 200)
+  assert.equal((await post('experiment')).status, 409)
+  assert.equal((await post('experiment', 2)).status, 409)
+  const data = await state()
+  assert.equal(data.studies[0].joint, 1)
+  assert.deepEqual(
+    data.entries.map((e) => e.revision),
+    [1, 1, 1],
+  )
+})
+
+test('only approved file types are stored, private downloads ignore the supplied MIME type', async (t) => {
+  const { api, state, stored } = fixtures(t)
+  const { id } = await (await api('/api/studies', 'POST', study)).json()
+  function upload(name, content = 'hello') {
+    const data = new FormData()
+    data.set('studyId', id)
+    data.set('file', new File([content], name, { type: 'text/html' }))
+    return api('/api/files', 'POST', data)
+  }
+  assert.equal((await upload('bad.svg')).status, 400)
+  assert.equal((await upload('bad.png')).status, 400)
+  assert.equal((await upload('empty.txt', '')).status, 400)
+  const { id: asset } = await (await upload('datos á.csv')).json()
+  const file = await api('/api/files/' + asset)
+  assert.equal(await file.text(), 'hello')
+  assert.match(file.headers.get('Content-Disposition'), /^attachment;.*datos%20%C3%A1\.csv/)
+  assert.equal(file.headers.get('Content-Type'), 'application/octet-stream')
+  assert.equal(file.headers.get('X-Content-Type-Options'), 'nosniff')
+  assert.match(file.headers.get('Cache-Control'), /no-store/)
+  assert.equal((await state()).files.length, 1)
+  assert.equal(stored.size, 1)
+})
