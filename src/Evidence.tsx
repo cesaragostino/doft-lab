@@ -15,6 +15,7 @@ import { Modal, type Lab, Empty, Markdown } from './components'
 import { t, author, date, norm, request, errorMessage, verdictName } from './data'
 import { evidenceLabels, formatNumber, protocol } from './evidenceLabels'
 import { TimeComparison, timeKey } from './TimeComparison'
+import { SourceDownloads, RecordDownload } from './SourceDownloads'
 import './evidence.css'
 
 type View = { lab: Lab; page: 'sources' | 'umf'; reload: () => Promise<void>; studyId?: string }
@@ -461,14 +462,83 @@ function Report({
     </>
   )
 }
+function SourceCard({
+  lab,
+  source: s,
+  link,
+  expanded = false,
+}: {
+  lab: Lab
+  source: Source
+  link?: () => void
+  expanded?: boolean
+}) {
+  const l = evidenceLabels(t)
+  const { sourceLinks } = lab.data
+  return (
+    <article className={expanded ? 'ev-item' : 'box ev-item'}>
+      <div className="ev-row">
+        <h2>
+          {lab.label('name', s.name)} · {s.sourceVersion}
+        </h2>
+        {link && lab.studies.some((x) => !linked(lab, s, x)) && (
+          <button className="secondary" onClick={link}>
+            <Link2 size={16} />
+            {linkTitle()}
+          </button>
+        )}
+      </div>
+      <p>{lab.label('locator', s.locator)}</p>
+      <Time v={s} />
+      <p>{lab.label('method', s.method)}</p>
+      <details open={expanded}>
+        <summary>
+          {t('Procedencia', 'Provenance', 'Herkunft')} · {date(s.createdAt)}
+        </summary>
+        <dl>
+          {clockFields.map(
+            (k) =>
+              s[k] && (
+                <div key={k}>
+                  <dt>{l[k]}</dt>
+                  <dd>{k === 'unit' ? s[k] : number(s[k])}</dd>
+                </div>
+              ),
+          )}
+        </dl>
+        <small>
+          {author(s.author)} · {s.id}
+          {s.sha256 && (
+            <>
+              <br />
+              SHA-256 · {s.sha256}
+            </>
+          )}
+        </small>
+      </details>
+      <div className="ev-links">
+        {!expanded && <RecordDownload source={s} />}
+        {sourceLinks
+          .filter((a) => a.sourceId === s.id)
+          .map((a) => (
+            <a key={a.studyId + '/' + a.revision} href={'#/study/' + a.studyId} className="link">
+              <Link2 size={14} />
+              {studyName(lab, a.studyId, a.revision)}
+            </a>
+          ))}
+      </div>
+    </article>
+  )
+}
+
 export function EvidencePage(props: View) {
   const { lab, page, studyId } = props
   const [dialog, edit] = useState<Dialog>()
+  const [detail, inspect] = useState<Source>()
   const [version, change] = useState('')
   const [query, search] = useState('')
   const [cut, selectCut] = useState<string>()
   const [all, showAll] = useState(!studyId)
-  const l = evidenceLabels(t)
   const { sources, sourceLinks } = lab.data
   const st = lab.studies.find((s) => s.id === studyId)
   const term = norm(query)
@@ -519,13 +589,7 @@ export function EvidencePage(props: View) {
         <Report lab={lab} studyId={studyId} version={version} change={change} edit={edit} />
       ) : (
         <>
-          <p className="ev-intro">
-            {t(
-              'Registrá una medición o documento una vez y vinculalo a las versiones de los estudios que lo usan. Cada corrección se registra como una fuente nueva.',
-              'Register a measurement or document once and link it to the study revisions that use it. Record corrections as new sources.',
-              'Messungen und Dokumente einmal erfassen und mit den jeweiligen Studienversionen verknüpfen. Korrekturen als neue Quellen anlegen.',
-            )}
-          </p>
+          <SourceDownloads lab={lab} studyId={studyId} rows={list} filtered={!!term} />
           <div className="ev-row">
             <input
               className="ev-query"
@@ -565,66 +629,43 @@ export function EvidencePage(props: View) {
               )}
             </Empty>
           )}
-          <TimeComparison translate={lab.label} sources={list} selected={cut} select={selectCut}>
+          <TimeComparison
+            inspect={inspect}
+            translate={lab.label}
+            sources={list}
+            selected={cut}
+            select={selectCut}
+          >
             {(s) => (
-              <article key={s.id} id={'source-' + s.id} tabIndex={-1} className="box ev-item">
-                <div className="ev-row">
-                  <h2>
-                    {lab.label('name', s.name)} · {s.sourceVersion}
-                  </h2>
-                  {lab.studies.some((x) => !linked(lab, s, x)) && (
-                    <button className="secondary" onClick={() => edit({ mode: 'link', source: s })}>
-                      <Link2 size={16} />
-                      {linkTitle()}
-                    </button>
-                  )}
-                </div>
-                <p>{lab.label('locator', s.locator)}</p>
-                <Time v={s} />
-                <p>{lab.label('method', s.method)}</p>
-                <details>
-                  <summary>
-                    {t('Procedencia', 'Provenance', 'Herkunft')} · {date(s.createdAt)}
-                  </summary>
-                  <dl>
-                    {clockFields.map(
-                      (k) =>
-                        s[k] && (
-                          <div key={k}>
-                            <dt>{l[k]}</dt>
-                            <dd>{k === 'unit' ? s[k] : number(s[k])}</dd>
-                          </div>
-                        ),
-                    )}
-                  </dl>
-                  <small>
-                    {author(s.author)} · {s.id}
-                    {s.sha256 && (
-                      <>
-                        <br />
-                        SHA-256 · {s.sha256}
-                      </>
-                    )}
-                  </small>
-                </details>
-                <div className="ev-links">
-                  {sourceLinks
-                    .filter((a) => a.sourceId === s.id)
-                    .map((a) => (
-                      <a
-                        key={a.studyId + '/' + a.revision}
-                        href={'#/study/' + a.studyId}
-                        className="link"
-                      >
-                        <Link2 size={14} />
-                        {studyName(lab, a.studyId, a.revision)}
-                      </a>
-                    ))}
-                </div>
-              </article>
+              <SourceCard
+                key={s.id}
+                lab={lab}
+                source={s}
+                link={() => edit({ mode: 'link', source: s })}
+              />
             )}
           </TimeComparison>
         </>
+      )}
+      {detail && (
+        <Modal
+          wide
+          withLanguage
+          title={t('Detalle de la fuente', 'Source details', 'Quellendetails')}
+          close={() => inspect(undefined)}
+        >
+          <SourceCard lab={lab} source={detail} expanded />
+          <footer>
+            <small>
+              {t(
+                'El CSV contiene el registro del catálogo. Los archivos originales se conservan en origen.',
+                'The CSV contains the catalogue record. Original files remain at the source.',
+                'Die CSV enthält den Katalogeintrag. Die Originaldateien bleiben an der Quelle.',
+              )}
+            </small>
+            <RecordDownload source={detail} primary />
+          </footer>
+        </Modal>
       )}
       {dialog && (
         <EvidenceDialog

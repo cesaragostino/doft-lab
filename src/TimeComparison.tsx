@@ -1,6 +1,7 @@
 import type { RecordLabels } from '../record-labels'
 import type { ReactNode } from 'react'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { CutDownload } from './SourceDownloads'
+import { ChevronLeft, ChevronRight, Eye } from 'lucide-react'
 import { clock, type Source } from '../evidence'
 import { t } from './data'
 import { evidenceLabels, formatNumber } from './evidenceLabels'
@@ -18,12 +19,13 @@ export function timeKey(nominal: string, unit: string) {
 type Props = {
   translate: RecordLabels['label']
   sources: Source[]
+  inspect: (source: Source) => void
   selected?: string
   select: (cut?: string) => void
   children: (s: Source) => ReactNode
 }
 
-export function TimeComparison({ sources, selected, select, children, translate }: Props) {
+export function TimeComparison({ sources, selected, select, children, translate, inspect }: Props) {
   if (sources.filter((s) => s.nominal).length < 12) return <>{sources.map(children)}</>
 
   const l = evidenceLabels(t)
@@ -96,16 +98,19 @@ export function TimeComparison({ sources, selected, select, children, translate 
             </button>
           )}
         </div>
-        <small role="status">
-          {t('Fuentes visibles', 'Sources shown', 'Angezeigte Quellen')} · {visible.length} /{' '}
-          {sources.length}
-          {index >= 0 && (
-            <>
-              {' '}
-              · {t('Corte', 'Time point', 'Zeitpunkt')} {index + 1} / {cuts.length}
-            </>
-          )}
-        </small>
+        <div className="ev-row ev-count">
+          <small role="status">
+            {t('Fuentes visibles', 'Sources shown', 'Angezeigte Quellen')} · {visible.length} /{' '}
+            {sources.length}
+            {index >= 0 && (
+              <>
+                {' '}
+                · {t('Corte', 'Time point', 'Zeitpunkt')} {index + 1} / {cuts.length}
+              </>
+            )}
+          </small>
+          {index >= 0 && <CutDownload sources={visible} />}
+        </div>
         {index >= 0 && (
           <table aria-label={l.nominal + ' ' + label(active)}>
             <thead>
@@ -132,10 +137,19 @@ export function TimeComparison({ sources, selected, select, children, translate 
                   <tr key={s.id}>
                     <th scope="row">
                       <button
-                        className="link"
-                        onClick={() => document.getElementById('source-' + s.id)?.focus()}
+                        className="link ev-inspect"
+                        aria-haspopup="dialog"
+                        title={t(
+                          'Ver detalle de la fuente',
+                          'View source details',
+                          'Quellendetails anzeigen',
+                        )}
+                        onClick={() => inspect(s)}
                       >
-                        {translate('name', s.name)} · {s.sourceVersion}
+                        <span>
+                          {translate('name', s.name)} · {s.sourceVersion}
+                        </span>
+                        <Eye size={15} aria-hidden="true" />
                       </button>
                     </th>
                     {values.map((value, i) => (

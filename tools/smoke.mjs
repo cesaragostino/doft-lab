@@ -315,10 +315,11 @@ try {
   await archive.add('datos/test.csv', new TextReader('t,r\n1,0.00000\n2,9.15000'))
   await page.goto(detail + '/files')
   await button('Adjuntar archivo')
+  const syntheticZip = Buffer.from(await archive.close())
   await page.setInputFiles('input[type=file]', {
     name: 'fuentes.zip',
     mimeType: 'application/zip',
-    buffer: Buffer.from(await archive.close()),
+    buffer: syntheticZip,
   })
   await submit()
   await page.locator('.repo-file-link').filter({ hasText: 'fuentes.zip' }).first().click()
@@ -341,6 +342,11 @@ try {
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
   await page.setViewportSize({ width: 1280, height: 900 })
   console.log('OK · repositorio, ZIP, CSV exacto, código, enlace, descarga y HTML inerte')
+  await page.goto('http://127.0.0.1:8791/#/sources/' + id)
+  const [studyZip] = await Promise.all([page.waitForEvent('download'), click('.ev-package a')])
+  assert.equal(studyZip.suggestedFilename(), 'fuentes.zip')
+  assert.deepEqual(await readFile(await studyZip.path()), syntheticZip)
+  assert.match(await file('.ev-csv'), /4\.99900,-0\.00100/)
   const after = await (await page.request.get('http://127.0.0.1:8791/api/state')).json()
   const ideaId = after.studies.find((s) => s.title === ideaTitle).id
   assert.ok(!after.approvals.some((a) => a.studyId === ideaId))
@@ -361,6 +367,18 @@ try {
   )
   await page.route('**/api/state', (route) => {
     const mock = structuredClone(after)
+    const sample = mock.sources.find((s) => s.name === title)
+    const link = mock.sourceLinks.find((l) => l.sourceId === sample.id && l.studyId === id)
+    for (let i = 1; i < 12; i++) {
+      const sourceId = 'sample-' + i
+      mock.sources.push({
+        ...sample,
+        id: sourceId,
+        name: title + ' - ' + i,
+        nominal: i === 11 ? '4' : '5',
+      })
+      mock.sourceLinks.push({ ...link, sourceId })
+    }
     const study = mock.studies.find((s) => s.id === ideaId)
     mock.history.push({ ...study, status: 'active' })
     study.revision++
@@ -369,6 +387,19 @@ try {
     return route.fulfill({ json: mock })
   })
   await page.reload()
+  await page.locator('.ev-inspect').first().click()
+  await page.locator('dialog details[open]').waitFor()
+  assert.match(await file('dialog footer .primary'), /4\.99900,-0\.00100/)
+  await button('Cerrar')
+  assert.equal((await file('.ev-count .link')).trim().split('\n').length, 12)
+  assert.equal((await file('.ev-csv')).trim().split('\n').length, 13)
+  await page.fill('.ev-query', title + ' - 11')
+  assert.equal((await file('.ev-csv')).trim().split('\n').length, 2)
+  await page.goto('http://127.0.0.1:8791/#/sources')
+  await page.locator('.ev-package a').waitFor()
+  await page.fill('.ev-query', 'no-such-source')
+  await page.locator('.ev-downloads').waitFor({ state: 'detached' })
+  console.log('OK · detalle de fuente, CSV por registro, corte, búsqueda y catálogo, y ZIP del estudio')
   await pendingLink.click()
   await idea.waitFor()
   assert.equal(await pendingCount(), prior + 1)
