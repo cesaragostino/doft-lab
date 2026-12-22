@@ -1,4 +1,4 @@
-import type { State, Kind, Verdict, Status } from '../shared'
+import type { Attachment, State, Kind, Verdict, Status } from '../shared'
 
 export const demo = import.meta.env.MODE === 'demo'
 export const language = localStorage.getItem('lab.lang') === 'en' ? 'en' : 'es'
@@ -68,15 +68,24 @@ export async function request<T>(path: string, method = 'GET', data?: unknown): 
     throw new Error(result?.error || t('Error al consultar el laboratorio.', 'Unable to reach the lab.'))
   return result as T
 }
-export function save(name: string, body: string, type = 'text/plain') {
-  const url = URL.createObjectURL(new Blob([body], { type: type + ';charset=utf-8' }))
+export function save(name: string, body: string | Blob, type = 'text/plain') {
+  const url = URL.createObjectURL(
+    body instanceof Blob ? body : new Blob([body], { type: type + ';charset=utf-8' }),
+  )
   const a = document.createElement('a')
   a.href = url
   a.download = name
   a.click()
   setTimeout(() => URL.revokeObjectURL(url), 30000)
 }
-export function markdownExport(s: State) {
+export function markdownExport(s: State, path?: (file: Attachment) => string) {
+  const links = new Map(path ? s.files.map((f) => [f.id, path(f)]) : [])
+  const offline = (text: string) =>
+    path
+      ? text.replace(/\]\(\/api\/files\/([\w-]+)\)/g, (match, id) =>
+          links.has(id) ? '](' + links.get(id) + ')' : match,
+        )
+      : text
   return s.studies
     .map((st) => {
       const entries = s.entries.filter((e) => e.studyId === st.id)
@@ -84,7 +93,7 @@ export function markdownExport(s: State) {
       return [
         '# ' + st.title,
         st.topic + ' · ' + statusName[st.status] + ' · v' + st.revision,
-        st.question,
+        offline(st.question),
         ...entries.map(
           (e) =>
             '## ' +
@@ -99,12 +108,19 @@ export function markdownExport(s: State) {
               .filter(Boolean)
               .join(' · ') +
             '\n\n' +
-            e.body,
+            offline(e.body),
         ),
         ...(files.length
           ? [
               '## ' + t('Archivos', 'Files'),
-              files.map((f) => '- ' + f.name + ' (' + size(f.size) + ')').join('\n'),
+              files
+                .map((f) => {
+                  const name = path
+                    ? '[' + f.name.replace(/[\\[\]]/g, '\\$&') + '](' + path(f) + ')'
+                    : f.name
+                  return '- ' + name + ' (' + size(f.size) + ')'
+                })
+                .join('\n'),
             ]
           : []),
       ].join('\n\n')

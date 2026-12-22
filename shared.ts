@@ -52,3 +52,14 @@ export interface State {
   history: Study[]
   approvals: Approval[]
 }
+
+// Applied to both uploads and restored files before serving inline.
+export function validImageHeader(ext: string, bytes: Uint8Array) {
+  if (!['png', 'webp', 'jpg', 'jpeg'].includes(ext)) return true
+  const starts = (...signature: number[]) => signature.every((x, i) => bytes[i] === x)
+  return ext === 'png'
+    ? starts(137, 80, 78, 71, 13, 10, 26, 10)
+    : ext === 'webp'
+      ? starts(82, 73, 70, 70) && String.fromCharCode(...bytes.slice(8)) === 'WEBP'
+      : starts(255, 216, 255)
+}

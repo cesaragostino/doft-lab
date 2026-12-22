@@ -25,3 +25,5 @@ dist-demo/
 dist-local/
 dist-smoke/
 .wrangler-*.jsonc
+doft-lab-*.zip
+dist-restored/

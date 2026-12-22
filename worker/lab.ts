@@ -1,4 +1,4 @@
-import { kinds, statuses, verdicts } from '../shared.ts'
+import { validImageHeader, kinds, statuses, verdicts } from '../shared.ts'
 import type { Approval, Attachment, Entry, State, Study } from '../shared.ts'
 
 export interface LabEnv {
@@ -248,14 +248,8 @@ async function upload(request: Request, env: LabEnv, user: string) {
   const ext = extension(name)
   if (imageTypes[ext]) {
     const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer())
-    const starts = (...signature: number[]) => signature.every((x, i) => bytes[i] === x)
-    const valid =
-      ext === 'png'
-        ? starts(137, 80, 78, 71, 13, 10, 26, 10)
-        : ext === 'webp'
-          ? starts(82, 73, 70, 70) && String.fromCharCode(...bytes.slice(8)) === 'WEBP'
-          : starts(255, 216, 255)
-    if (!valid) return failure(400, 'El contenido de la imagen no coincide con su extensión.')
+    if (!validImageHeader(ext, bytes))
+      return failure(400, 'El contenido de la imagen no coincide con su extensión.')
   }
 
   await requireStudy(env.DB, studyId)

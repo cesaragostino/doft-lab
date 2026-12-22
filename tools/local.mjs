@@ -1,62 +1,36 @@
-import { spawnSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, lstatSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { localCommands, localConfig, restoreDirectory } from './local-config.mjs'
 
-const demo = process.argv.includes('--demo')
-const smoke = process.argv.includes('--smoke')
-const mode = demo ? 'demo' : smoke ? 'smoke' : 'localapp'
-const port = demo ? 8790 : smoke ? 8791 : 8787
+const demo = process.argv[2] === '--demo'
+const smoke = process.argv[2] === '--smoke'
+const restored = process.argv[2] === '--restored'
+const mode = demo ? 'demo' : smoke ? 'smoke' : restored ? 'restored' : 'localapp'
+const port = demo ? 8790 : smoke ? 8791 : restored ? 8788 : 8787
 const config = '.wrangler-' + mode + '.jsonc'
-const target = 'dist-' + (demo ? 'demo' : smoke ? 'smoke' : 'local')
-const dir = resolve('.wrangler', mode, smoke ? String(process.pid) : '.')
-mkdirSync(dir, { recursive: true })
-writeFileSync(
-  config,
-  JSON.stringify({
-    name: 'doft-lab-' + mode,
-    main: './worker/local.ts',
-    compatibility_date: '2026-06-01',
-    workers_dev: false,
-    preview_urls: false,
-    assets: { directory: target, binding: 'ASSETS', run_worker_first: true },
-    d1_databases: [
-      {
-        binding: 'DB',
-        database_name: 'lab-' + mode,
-        database_id: 'local-' + mode,
-        migrations_dir: './migrations',
-      },
-    ],
-    ...(smoke
-      ? { kv_namespaces: [{ binding: 'ATTACHMENTS', id: 'smoke-files' }] }
-      : { r2_buckets: [{ binding: 'BUCKET', bucket_name: 'files-' + mode }] }),
-  }),
-)
-const common = ['--config', config, '--local', '--persist-to', dir]
-function run(program, args) {
-  const r = spawnSync(process.execPath, [resolve('node_modules', program), ...args], {
-    stdio: 'inherit',
-    env: {
-      ...process.env,
-      X_LOCAL_EXPLORER: 'false',
-      X_LOCAL_OBSERVABILITY: 'false',
-      WRANGLER_SEND_ERROR_REPORTS: 'false',
-      WRANGLER_HIDE_BANNER: 'true',
-      WRANGLER_SEND_METRICS: 'false',
-      WRANGLER_LOG_PATH: resolve(dir, 'wrangler.log'),
-      CI: '1',
-    },
-  })
-  if (r.error) throw r.error
-  if (r.status !== 0) process.exit(r.status ?? 1)
-}
-const wrangler = (args) => run('wrangler/bin/wrangler.js', args)
+const target = 'dist-' + (mode === 'localapp' ? 'local' : mode)
+const dir = restored
+  ? restoreDirectory(process.argv[3])
+  : resolve('.wrangler', mode, smoke ? String(process.pid) : '.')
+if (restored) {
+  const stat = (p) => lstatSync(p, { throwIfNoEntry: false })
+  if (
+    !stat(dir)?.isDirectory() ||
+    !stat(resolve(dir, 'complete'))?.isFile() ||
+    !stat(resolve(dir, 'v3', 'd1'))?.isDirectory()
+  ) {
+    console.error('No se encontró una restauración completa con ese nombre.')
+    process.exit(1)
+  }
+  console.log('Abriendo copia local', process.argv[3], 'en http://127.0.0.1:8788')
+} else mkdirSync(dir, { recursive: true })
+localConfig(config, mode, target)
+const { run, wrangler, migrate } = localCommands(config, dir)
 run('vite/bin/vite.js', ['build', '--outDir', target, '--mode', mode])
-wrangler(['d1', 'migrations', 'apply', 'DB', ...common])
-if (demo) wrangler(['d1', 'execute', 'DB', '--file', 'tools/demo.sql', ...common])
+migrate()
+if (demo) wrangler(['d1', 'execute', 'DB', '--file', 'tools/demo.sql'])
 wrangler([
   'dev',
-  ...common,
   '--ip',
   '127.0.0.1',
   '--port',

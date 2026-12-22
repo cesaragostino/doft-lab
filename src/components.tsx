@@ -1,4 +1,4 @@
-import { useEffect, useRef, lazy, Suspense, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, lazy, Suspense, useState, type ReactNode } from 'react'
 import {
   X,
   Orbit,
@@ -337,6 +337,99 @@ export function Files({ lab, files }: { lab: Lab; files: Attachment[] }) {
     </div>
   )
 }
+function BackupOption({ files, stamp }: { files: Attachment[]; stamp: string }) {
+  const active = useRef<AbortController | null>(null)
+  const [status, setStatus] = useState<
+    'idle' | 'cancelled' | 'requested' | 'failed' | { done: number; total: number }
+  >('idle')
+  const running = typeof status === 'object'
+  const bytes = files.reduce((sum, file) => sum + file.size, 0)
+  useLayoutEffect(() => () => active.current?.abort(), [])
+
+  function cancel() {
+    active.current?.abort()
+    setStatus('cancelled')
+  }
+
+  async function download() {
+    active.current = new AbortController()
+    const { signal } = active.current
+    setStatus({ done: 0, total: 0 })
+    try {
+      const { createBackup } = await import('./backup')
+      if (signal.aborted) return
+      const blob = await createBackup(signal, (done, total) => {
+        if (!signal.aborted) setStatus({ done, total })
+      })
+      if (signal.aborted) return
+      save(stamp + '.zip', blob)
+      setStatus('requested')
+    } catch {
+      if (!signal.aborted) setStatus('failed')
+    }
+  }
+
+  return (
+    <div className="backup">
+      <h3 className="inline">
+        <FileArchive size={19} />
+        {t('Copia completa · ZIP', 'Full backup · ZIP')}
+      </h3>
+      <p>
+        {t('Estudios, bitácora, versiones y aprobaciones.', 'Studies, journal, versions and approvals.')}
+      </p>
+      <small className="inline">
+        <Paperclip size={14} />
+        {files.length === 1
+          ? t('1 adjunto', '1 attachment')
+          : files.length + t(' adjuntos', ' attachments')}
+        {' · ≈ ' + size(bytes)}
+      </small>
+      <button
+        data-start
+        data-testid="export-zip"
+        aria-describedby="export-privacy"
+        type="button"
+        className={running ? 'secondary' : 'primary'}
+        onClick={running ? cancel : download}
+      >
+        {running ? <X /> : <Download />}
+        {running ? t('Cancelar', 'Cancel') : t('Descargar ZIP', 'Download ZIP')}
+      </button>
+      {running && (
+        <progress
+          aria-label={t('Adjuntos incluidos en el ZIP', 'Attachments added to the ZIP')}
+          value={status.total ? status.done : undefined}
+          max={status.total || 1}
+        />
+      )}
+      <span role="status">
+        {running && t('Preparando ZIP…', 'Preparing ZIP…')}
+        {running &&
+          status.total > 0 &&
+          ' ' +
+            status.done +
+            t(' de ', ' of ') +
+            status.total +
+            (status.total === 1 ? t(' adjunto', ' attachment') : t(' adjuntos', ' attachments'))}
+        {status === 'cancelled' && t('Copia cancelada.', 'Backup cancelled.')}
+        {status === 'requested' &&
+          t(
+            'Descarga solicitada. Revisá las descargas del navegador.',
+            'Download requested. Check your browser’s downloads.',
+          )}
+      </span>
+      {status === 'failed' && (
+        <div role="alert">
+          {t(
+            'No se pudo completar el ZIP. Verificá que tengas conexión y que tu sesión siga activa. Volvé a intentarlo.',
+            'Could not complete the ZIP. Check that you’re online and signed in, then try again.',
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
 export function ViewPanel({ lab, panel, close }: { lab: Lab; panel: Panel; close: () => void }) {
   const d = lab.data
   if (panel.mode === 'read') {
@@ -466,12 +559,14 @@ export function ViewPanel({ lab, panel, close }: { lab: Lab; panel: Panel; close
     return (
       <Modal title={t('Exportar registros', 'Export records')} close={close}>
         <div className="pad info">
-          <p>
+          <p id="export-privacy">
             {t(
-              'Descargá los registros de este espacio. Los archivos adjuntos se enumeran en la exportación y se descargan por separado en Archivos.',
-              'Download workspace records. Attachments are listed in the export and downloaded separately under Files.',
+              'Las descargas contienen información privada y se guardan sin cifrar.',
+              'Downloads contain private information and are not encrypted.',
             )}
           </p>
+          <BackupOption files={d.files} stamp={stamp} />
+          <h3>{t('Sin adjuntos', 'Without attachments')}</h3>
           <button
             className="option"
             onClick={() => save(stamp + '.json', JSON.stringify(d, null, 2), 'application/json')}

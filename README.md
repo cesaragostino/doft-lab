@@ -21,6 +21,7 @@ Para empezar con un espacio vacío, ejecutá `npm run dev` en otra terminal y ab
 | --- | --- | --- |
 | Local | Una identidad local, sin login | `.wrangler/localapp/` |
 | Demo | Una identidad local, sin login | `.wrangler/demo/` |
+| Copia restaurada | Una identidad local, sin login | `.wrangler/restores/<nombre>/` |
 | Colaboración opcional | Cloudflare Access y lista de correos | D1 y Workers KV propios de ese espacio |
 
 Los servicios locales escuchan en `127.0.0.1`. Cualquier persona o programa con acceso al servicio en ese equipo puede leer o escribir. La aplicación no añade cifrado al disco. Evitá exponer esos puertos o reenviarlos a Internet.
@@ -37,9 +38,29 @@ Los servicios locales escuchan en `127.0.0.1`. Cualquier persona o programa con 
 
 Git contiene el código, las migraciones y ejemplos ficticios. Guardá fuera del repositorio las credenciales, las exportaciones y cualquier dato de trabajo. Nunca fuerces la inclusión de archivos ignorados.
 
-**Exportar** descarga un JSON con los registros, las versiones y las aprobaciones, o un Markdown con los estudios actuales y su bitácora. Los adjuntos se enumeran y se descargan aparte. Las exportaciones pueden contener correos e información privada.
+### Cómo guardar una copia completa
 
-Para respaldar el espacio local completo, detené el servicio y copiá toda la carpeta `.wrangler/localapp/` a una ubicación privada junto con el identificador de la versión del código. Conservá una copia antes de actualizar o limpiar el repositorio. Probá restaurarla en otro clon de la misma versión. El JSON todavía no tiene importador.
+Elegí **Exportar → Descargar ZIP** y esperá a que el navegador termine la descarga. **El ZIP contiene datos privados, incluidos los correos de los autores, y se guarda sin cifrar.** Guardalo en un lugar privado y conservá el original para poder restaurarlo. La copia refleja el último estado guardado cuando comenzó la descarga. No incluye borradores abiertos, credenciales, idioma ni estudios fijados en el navegador.
+
+Podés descomprimir una segunda copia y abrir `bitacora.md` con un lector de Markdown. Mantené la carpeta `attachments/` a su lado para que funcionen los enlaces a los adjuntos. `records.json` conserva los estudios, versiones anteriores, entradas, aprobaciones y nombres originales de los archivos. `manifest.json` enumera los tamaños y las sumas SHA-256. Las descargas individuales de JSON y Markdown siguen disponibles para consultar los registros sin adjuntos.
+
+### Cómo recuperar una copia en este equipo
+
+Desde la carpeta del proyecto con las dependencias instaladas, reemplazá la ruta de ejemplo por la del ZIP original. Elegí un nombre nuevo para la copia local.
+
+```sh
+npm run verify -- "/ruta/doft-lab-fecha.zip"
+npm run restore -- "/ruta/doft-lab-fecha.zip" ensayo
+npm run restored -- ensayo
+```
+
+Abrí la [copia local](http://127.0.0.1:8788). Revisá una entrada, su historial y algún archivo. Para cerrarla usá Ctrl+C. Para volver a abrir la misma copia repetí sólo el último comando.
+
+- `verify` comprueba la estructura, las referencias y el contenido de todos los archivos sin escribir en el laboratorio. Las sumas permiten detectar daños. Usá sólo copias de origen confiable porque el ZIP carece de firma.
+- `restore` repite las comprobaciones, crea un espacio separado y compara lo que recuperó con el ZIP. Rechaza nombres ya usados. Si omitís el nombre, genera uno e indica cómo abrirlo.
+- `restored` abre el espacio recuperado en este equipo. Los cambios se conservan por separado del laboratorio habitual y de la nube. Los autores y las aprobaciones se mantienen como historial. Las nuevas acciones pertenecen a la cuenta local, que por sí sola no puede aprobar dos veces una versión conjunta.
+
+La recuperación usa el ZIP original de DOFT Lab (formato 1). Cada adjunto admite hasta 20 MiB, cada documento JSON de registros o Markdown hasta 128 MiB y el índice hasta 16 MiB. La descarga depende de la memoria disponible en el navegador. Si falla la lectura de un adjunto, reintentá la exportación completa después de verificar la sesión y el archivo. Para una copia adicional del espacio local, detené el servicio y respaldá su carpeta de datos junto con la versión del código.
 
 ## Colaboración privada
 
@@ -47,7 +68,7 @@ Seguí la [guía de despliegue y verificación](docs/cloudflare.md). **Todos los
 
 ## Comprobaciones
 
-- `npm test` comprueba permisos, revisiones, acuerdos, adjuntos y validación con SQLite en memoria.
+- `npm test` comprueba permisos, revisiones, acuerdos, adjuntos y validación con SQLite en memoria. También prueba las copias ZIP, la cancelación y la detección de archivos alterados.
 - `npm run build` comprueba los tipos del cliente y el servidor y compila la interfaz.
 - `npm run dev:smoke` inicia una instancia de prueba aislada en el puerto 8791. Con Chrome instalado, ejecutá `npm run test:ui` en otra terminal.
 - `node tools/preview.mjs` toma capturas de la demo en escritorio, tableta y móvil mientras se ejecuta `npm run demo`. Las guarda en `test-results/`, fuera de Git.

@@ -137,7 +137,9 @@ function App() {
   const mode = demo
     ? t('Demo local', 'Local demo')
     : data.local
-      ? t('Local', 'Local')
+      ? import.meta.env.MODE === 'restored'
+        ? t('Copia local', 'Local copy')
+        : t('Local', 'Local')
       : t('Privado', 'Private')
   const counts = {
     home: 0,

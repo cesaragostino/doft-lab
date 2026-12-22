@@ -30,7 +30,7 @@ El Worker valida firma, emisor, audiencia y cuenta. Una solicitud que llega al W
 
 - Entrá con una cuenta permitida. Creá un estudio, una nota y un adjunto pequeño. Recargá y comprobá la persistencia. El límite de la aplicación es **20 MiB por archivo**.
 - Desde una ventana privada sin sesión, probá la portada, `/api/state` y el enlace directo del adjunto. Repetí con una dirección ajena a la lista y en las direcciones alternativas habilitadas. Ninguna debe revelar contenido. Si algo queda abierto, desactivá la ruta y corregí la configuración antes de continuar.
-- Todos los invitados comparten el espacio. Para retirar acceso, actualizá ambas listas, revocá las sesiones y repetí la prueba. Antes de usar material real, ensayá la restauración de una copia privada de D1 y de los adjuntos KV.
+- Todos los invitados comparten el espacio. Para retirar acceso, actualizá ambas listas, revocá las sesiones y repetí la prueba. Antes de usar material real, elegí **Exportar → Descargar ZIP** y [probá la recuperación en un espacio local separado](../README.md#cómo-recuperar-una-copia-en-este-equipo). Verificá la versión y el adjunto que creaste. La exportación lee el estado y hace una solicitud por adjunto. La restauración se ejecuta en tu equipo y no modifica D1 ni KV en la nube.
 
 ## Automatización y dominio opcionales
 

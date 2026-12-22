@@ -50,6 +50,29 @@ dialog footer {
   font-size: 14px;
   line-height: 1.65;
 }
+.backup {
+  display: grid;
+  gap: 8px;
+  border: 1px solid #bcded7;
+  border-radius: 10px;
+  background: #f3faf8;
+  padding: 15px;
+  font-size: 13px;
+}
+.backup h3,
+.backup small {
+  color: var(--accent);
+}
+.backup button {
+  margin-top: 4px;
+}
+.backup progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.backup [role='status']:empty {
+  position: absolute;
+}
 .option,
 .result {
   padding: 12px;
