@@ -23,6 +23,7 @@ import {
   Menu,
   RefreshCw,
 } from 'lucide-react'
+import { indexLabels } from '../record-labels'
 import type { State } from '../shared'
 import {
   type Lab,
@@ -60,6 +61,7 @@ const menu = {
 const storeKey = 'lab.pins.' + import.meta.env.MODE
 function App() {
   useSyncExternalStore(subscribeLanguage, () => language)
+  const [catalog, setCatalog] = useState(() => indexLabels([]))
   const [data, setData] = useState<State>()
   const [panel, setPanel] = useState<Panel>()
   const [route, setRoute] = useState(window.location.hash)
@@ -81,6 +83,13 @@ function App() {
     }
   }
   useEffect(() => {
+    // The display catalog is optional. Do not block access to the study on its availability.
+    let active = true
+    request<unknown>('labels')
+      .then((rows) => {
+        if (active) setCatalog(() => indexLabels(rows))
+      })
+      .catch(() => {})
     const route = () => {
       setRoute(window.location.hash)
       openMenu(false)
@@ -98,6 +107,7 @@ function App() {
     window.addEventListener('keydown', key)
     reload().catch((e) => setError(e.message))
     return () => {
+      active = false
       window.removeEventListener('hashchange', route)
       window.removeEventListener('keydown', key)
     }
@@ -158,7 +168,17 @@ function App() {
     openMenu(false)
     setPanel(p)
   }
-  const lab = { data, studies, latest, pin, pinned, go, show, notify } satisfies Lab
+  const lab = {
+    data,
+    studies,
+    latest,
+    pin,
+    pinned,
+    go,
+    show,
+    notify,
+    ...catalog(language),
+  } satisfies Lab
   const pins = pinned.map((id) => studies.find((s) => s.id === id)).filter((s) => !!s)
   const mode = demo
     ? t('Demo local', 'Local demo', 'Lokale Demo')
@@ -229,7 +249,7 @@ function App() {
               {pins.map((s) => (
                 <a key={s.id} href={'#/study/' + s.id} onClick={() => openMenu(false)}>
                   <i className={s.status} />
-                  <span>{s.title}</span>
+                  <span>{lab.label('title', s.title)}</span>
                 </a>
               ))}
             </nav>

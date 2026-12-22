@@ -161,7 +161,7 @@ export default function Repository({
       <div className="repo-crumbs">
         <a href={'#/study/' + study.id}>
           <BookOpen size={15} />
-          {study.title}
+          {lab.label('title', study.title)}
         </a>
         <ChevronRight size={14} />
         <span>{t('Repositorio', 'Repository', 'Repository')}</span>
@@ -170,7 +170,7 @@ export default function Repository({
         <div className="repo-head">
           <h1>{title}</h1>
           <div className="repo-context">
-            {!!study.topic && <span>{study.topic}</span>}
+            {!!study.topic && <span>{lab.label('topic', study.topic)}</span>}
             <a href={'#/sources/' + study.id}>
               {t('Fuentes', 'Sources', 'Quellen')} <ArrowUpRight size={14} />
             </a>
@@ -188,7 +188,7 @@ export default function Repository({
             >
               {studies.map((s) => (
                 <option value={s.id} key={s.id}>
-                  {s.title}
+                  {lab.label('title', s.title)}
                 </option>
               ))}
             </select>

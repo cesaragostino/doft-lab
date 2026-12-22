@@ -346,6 +346,19 @@ try {
   assert.ok(!after.approvals.some((a) => a.studyId === ideaId))
   const experiment = after.entries.find((e) => e.studyId === ideaId && e.kind === 'experiment')
   const note = after.entries.find((e) => e.studyId === ideaId && e.kind === 'note')
+  await page.route('**/api/labels', (r) =>
+    r.fulfill({
+      json: [
+        {
+          field: 'title',
+          original: experiment.title,
+          de: 'Versuch zur Lichtmessung',
+          en: 'Light measurement test',
+        },
+        { field: 'title', original: ideaTitle, de: 'Lichtmessung' },
+      ],
+    }),
+  )
   await page.route('**/api/state', (route) => {
     const mock = structuredClone(after)
     const study = mock.studies.find((s) => s.id === ideaId)
@@ -363,6 +376,14 @@ try {
   await page.getByRole('link', { name: 'Ensayo de prueba' }).waitFor()
   await button('Deutsch')
   await page.locator('.standalone-entry .prose').getByText('Testversuch').waitFor()
+  const head = page.locator('.standalone-entry .posttitle')
+  assert.equal(await head.textContent(), 'Versuch zur Lichtmessung')
+  await page.locator('.standalone-entry a').filter({ hasText: 'Lichtmessung' }).first().waitFor()
+  await button('English')
+  assert.equal(await head.textContent(), 'Light measurement test')
+  await page.getByText('Text available in Español · Deutsch').waitFor()
+  assert.equal(await page.locator('.standalone-entry .prose').getAttribute('lang'), 'es')
+  await button('Deutsch')
   assert.equal(await page.getByRole('link', { name: 'Ensayo de prueba' }).count(), 0)
   await button('Español')
   await page.getByRole('link', { name: 'Ensayo de prueba' }).click()

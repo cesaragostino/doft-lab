@@ -151,7 +151,9 @@ export function Overview({ lab }: { lab: Lab }) {
                 )}
               </div>
               <h2>
-                {featured?.title ?? t('Tu primer estudio', 'Your first study', 'Deine erste Studie')}
+                {featured
+                  ? lab.label('title', featured.title)
+                  : t('Tu primer estudio', 'Your first study', 'Deine erste Studie')}
               </h2>
               <p>
                 {featured
@@ -308,13 +310,13 @@ export function PendingIdeas({ lab, ideas, done }: { lab: Lab; ideas: Ideas; don
       search &&
       !norm(
         [
-          study.title,
-          study.topic,
+          lab.terms('title', study.title),
+          lab.terms('topic', study.topic),
           study.question,
-          origin.title,
-          origin.topic,
+          lab.terms('title', origin.title),
+          lab.terms('topic', origin.topic),
           author(origin.author),
-          entry?.title,
+          lab.terms('title', entry?.title),
         ].join(' '),
       ).includes(search)
     )
@@ -324,7 +326,7 @@ export function PendingIdeas({ lab, ideas, done }: { lab: Lab; ideas: Ideas; don
   const searchHint = t(
     'Buscar por título, origen o tema…',
     'Search by title, origin or topic…',
-    'Nach Titel, Herkunft oder Thema suchen…',
+    'Titel, Herkunft oder Thema…',
   )
   return (
     <>
@@ -379,13 +381,15 @@ export function PendingIdeas({ lab, ideas, done }: { lab: Lab; ideas: Ideas; don
             <a href={'#/study/' + study.id}>
               <StudyIcon study={study} />
               <div className="idea-text">
-                <b>{study.title}</b>
-                {study.topic && <span>{study.topic}</span>}
+                <b>{lab.label('title', study.title)}</b>
+                {study.topic && <span>{lab.label('topic', study.topic)}</span>}
                 <small>
                   {t('Origen', 'Origin', 'Ursprung')} · v{origin.revision} · {date(origin.updatedAt)} ·{' '}
                   {author(origin.author)}
-                  {origin.title !== study.title && ' · ' + origin.title}
-                  {origin.topic && origin.topic !== study.topic && ' · ' + origin.topic}
+                  {origin.title !== study.title && ' · ' + lab.label('title', origin.title)}
+                  {origin.topic &&
+                    origin.topic !== study.topic &&
+                    ' · ' + lab.label('topic', origin.topic)}
                 </small>
               </div>
               <ChevronRight size={16} />
@@ -403,19 +407,21 @@ export function Collection({ lab, page, st }: { lab: Lab; page: Page; st?: Study
   const [option, setOption] = useState('')
   const match = (s: string) => norm(s).includes(norm(query))
   const studies = lab.studies.filter((s) => !st || s.id === st.id)
-  const names = new Map(studies.map((s) => [s.id, s.title]))
+  const names = new Map(studies.map((s) => [s.id, lab.terms('title', s.title)]))
   const baseEntries = lab.data.entries.filter(
     (e) => names.has(e.studyId) && (page !== 'findings' || e.kind === 'finding'),
   )
   const baseFiles = lab.data.files.filter((f) => names.has(f.studyId))
   const files = baseFiles.filter((f) => match(f.name + ' ' + names.get(f.studyId)))
   const list = studies.filter(
-    (s) => (!option || s.status === option) && match(s.title + ' ' + s.topic + ' ' + s.question),
+    (s) =>
+      (!option || s.status === option) &&
+      match(lab.terms('title', s.title) + ' ' + lab.terms('topic', s.topic) + ' ' + s.question),
   )
   const entries = baseEntries.filter(
     (e) =>
       (!option || (page === 'findings' ? e.verdict : e.kind) === option) &&
-      match(e.title + ' ' + e.body + ' ' + names.get(e.studyId)),
+      match(lab.terms('title', e.title) + ' ' + e.body + ' ' + names.get(e.studyId)),
   )
   const full =
     page === 'files' ? baseFiles.length : page === 'studies' ? studies.length : baseEntries.length
@@ -541,10 +547,10 @@ export function Details({
           <a href="#/studies">{labels.studies}</a>
         )}
         <ChevronRight size={14} />
-        {st.topic || t('Sin tema', 'No topic', 'Ohne Thema')}
+        {lab.label('topic', st.topic) || t('Sin tema', 'No topic', 'Ohne Thema')}
       </div>
       <div className="heading">
-        <h1>{st.title}</h1>
+        <h1>{lab.label('title', st.title)}</h1>
         <div className="inline actions">
           <button
             className={'icon ' + (pinned ? 'pinned' : '')}

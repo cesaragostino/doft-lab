@@ -80,7 +80,7 @@ function fixtures(t) {
 
 test('production denies unauthenticated access including HTML and files', async (t) => {
   const { request, env, api } = fixtures(t)
-  for (const path of ['/', '/api/state', '/api/files/some-id']) {
+  for (const path of ['/', '/api/state', '/api/labels', '/api/files/some-id']) {
     assert.equal((await worker.fetch(request(path), {})).status, 503)
     const spoofed = request(path, 'GET', undefined, {
       'Cf-Access-Authenticated-User-Email': 'one@example.org',
@@ -517,4 +517,33 @@ test('forecast assessments are separate from findings and versioned by finding a
     entries.find((e) => e.id === finding.id),
     finding,
   )
+})
+
+test('presentation labels are optional, private, and separate from records and attachments', async (t) => {
+  const { env, api, stored, state } = fixtures(t)
+  const key = 'presentation/labels.json'
+  const url = '/api/labels'
+  const original = await state()
+  assert.deepEqual(await (await api(url)).json(), [])
+  const row = { field: 'title', original: 'Prueba', de: 'Versuch' }
+  stored.set(key, new Blob([JSON.stringify([{ ...row, extra: 'irrelevant' }])]))
+  const res = await api(url)
+  assert.equal(res.headers.get('Cache-Control'), 'private, no-store')
+  assert.deepEqual(await res.json(), [row])
+  assert.equal((await api(url, 'POST', {})).status, 404)
+  assert.deepEqual(await state(), original)
+  delete env.BUCKET
+  env.ATTACHMENTS = { get: (k) => stored.get(k).stream() }
+  assert.deepEqual(await (await api(url)).json(), [row])
+  for (const payload of ['invalid', ' '.repeat(512 * 1024) + JSON.stringify([row])]) {
+    stored.set(key, new Blob([payload]))
+    assert.deepEqual(await (await api(url)).json(), [])
+  }
+  env.ATTACHMENTS = {
+    get: () => {
+      throw new Error('unavailable')
+    },
+  }
+  assert.deepEqual(await (await api(url)).json(), [])
+  assert.deepEqual(await state(), original)
 })

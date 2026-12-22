@@ -29,6 +29,7 @@ import {
 import {
   author,
   language,
+  localizedMarkdown,
   languages,
   type Language,
   changeLanguage,
@@ -45,13 +46,14 @@ import {
   t,
   verdictName,
 } from './data'
+import type { RecordLabels } from '../record-labels'
 import type { Attachment, Entry, State, Study } from '../shared'
 
 const Reader = lazy(() => import('./Markdown'))
 
 export function Markdown({ value }: { value: string }) {
   return (
-    <Suspense fallback={<div className="prose">{value}</div>}>
+    <Suspense fallback={<div className="prose">{localizedMarkdown(value)}</div>}>
       <Reader value={value} />
     </Suspense>
   )
@@ -182,7 +184,7 @@ export type Panel =
   | { mode: 'history' | 'approve'; study: Study }
   | { mode: 'image'; file: Attachment }
   | { mode: 'search' | 'export' | 'settings' }
-export type Lab = {
+export type Lab = RecordLabels & {
   data: State
   studies: Study[]
   latest: Map<string, string>
@@ -250,8 +252,8 @@ export function Studies({ list, lab, short = false }: { list: Study[]; lab: Lab;
           <a href={'#/study/' + study.id}>
             <StudyIcon study={study} />
             <div className="flexible">
-              <b>{study.title}</b>
-              <small>{study.topic || t('Sin tema', 'No topic', 'Ohne Thema')}</small>
+              <b>{lab.label('title', study.title)}</b>
+              <small>{lab.label('topic', study.topic) || t('Sin tema', 'No topic', 'Ohne Thema')}</small>
             </div>
             <StatusTag study={study} lab={lab} />
             <small className="studydate">{relative(lab.latest.get(study.id) ?? study.updatedAt)}</small>
@@ -288,9 +290,9 @@ export function Log({ entries, lab, short = false }: { entries: Entry[]; lab: La
                 <span className={e.kind}>{kindName[e.kind]}</span>
                 <small>{short ? relative(e.createdAt) : date(e.createdAt, true)}</small>
               </div>
-              <b>{e.title}</b>
+              <b>{lab.label('title', e.title)}</b>
               <small>
-                {name}
+                {lab.label('title', name)}
                 {!short && ' · ' + author(e.author)}
               </small>
             </div>
@@ -362,7 +364,7 @@ export function Files({ lab, files }: { lab: Lab; files: Attachment[] }) {
               </b>
               <small>
                 <a href={'#/study/' + f.studyId}>
-                  {lab.data.studies.find((s) => s.id === f.studyId)?.title}
+                  {lab.label('title', lab.data.studies.find((s) => s.id === f.studyId)?.title)}
                 </a>{' '}
                 · {size(f.size)} · {date(f.createdAt)}
               </small>
@@ -495,7 +497,7 @@ export function EntryArticle({ lab, entry: e, close }: { lab: Lab; entry: Entry;
       <div className="inline">
         <EntryIcon entry={e} />
         <a href={'#/study/' + e.studyId} onClick={close}>
-          {st?.title}
+          {lab.label('title', st?.title)}
         </a>
         <VerdictTag entry={e} />
         {lab.data.files.some((f) => f.studyId === e.studyId) && (
@@ -505,7 +507,7 @@ export function EntryArticle({ lab, entry: e, close }: { lab: Lab; entry: Entry;
           </a>
         )}
       </div>
-      <h2 className="posttitle">{e.title}</h2>
+      <h2 className="posttitle">{lab.label('title', e.title)}</h2>
       <small>
         {author(e.author)} · {date(e.createdAt, true)}
         {e.revision && t(' · Estudio v', ' · Study v', ' · Studie v') + e.revision}
@@ -552,10 +554,10 @@ export function ViewPanel({ lab, panel, close }: { lab: Lab; panel: Panel; close
                 <summary>
                   v{s.revision} · {date(s.updatedAt, true)} · {author(s.author)}
                 </summary>
-                <h3>{s.title}</h3>
+                <h3>{lab.label('title', s.title)}</h3>
                 <div className="inline">
                   <StatusTag study={s} />
-                  {s.topic}
+                  {lab.label('topic', s.topic)}
                 </div>
                 <Markdown value={s.question} />
                 {d.approvals
@@ -683,8 +685,12 @@ export function ViewPanel({ lab, panel, close }: { lab: Lab; panel: Panel; close
 export function SearchPanel({ lab, close }: { lab: Lab; close: () => void }) {
   const [q, setQ] = useState('')
   const match = (s: string) => norm(s).includes(norm(q))
-  const studies = lab.studies.filter((s) => match(s.title + ' ' + s.topic + ' ' + s.question))
-  const entries = lab.data.entries.filter((e) => match(e.title + ' ' + e.body)).slice(0, 20)
+  const studies = lab.studies.filter((s) =>
+    match(lab.terms('title', s.title) + ' ' + lab.terms('topic', s.topic) + ' ' + s.question),
+  )
+  const entries = lab.data.entries
+    .filter((e) => match(lab.terms('title', e.title) + ' ' + e.body))
+    .slice(0, 20)
   const files = lab.data.files.filter((f) => match(f.name)).slice(0, 20)
   return (
     <Modal title={t('Buscar en el laboratorio', 'Search the lab', 'Labor durchsuchen')} close={close}>
@@ -704,13 +710,13 @@ export function SearchPanel({ lab, close }: { lab: Lab; close: () => void }) {
           ...studies.map((s) => (
             <button className="result" key={s.id} onClick={() => lab.go('/study/' + s.id)}>
               <StudyIcon study={s} />
-              {s.title}
+              {lab.label('title', s.title)}
             </button>
           )),
           ...entries.map((e) => (
             <button className="result" key={e.id} onClick={() => lab.show({ mode: 'read', entry: e })}>
               <EntryIcon entry={e} />
-              {e.title}
+              {lab.label('title', e.title)}
             </button>
           )),
           ...files.map((f) => (

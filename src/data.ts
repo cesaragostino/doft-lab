@@ -95,13 +95,23 @@ export const author = (addr: string) =>
       : addr
 
 // A single journal entry can contain parallel editions. Keep the complete original for export.
-export function localizedMarkdown(text: string) {
-  if (!text.startsWith('<!-- lang:')) return text
+export function markdownEdition(text: string): {
+  text: string
+  lang?: Language
+  available?: Language[]
+} {
+  if (!text.startsWith('<!-- lang:')) return { text }
   const parts = text.split(/^<!-- lang:(es|en|de) -->\r?\n/gm)
-  if (parts.length < 5 || parts[0] !== '') return text
-  for (let i = 1; i < parts.length; i += 2) if (parts[i] === language) return parts[i + 1].trim()
-  return parts[2].trim()
+  if (parts.length < 5 || parts[0] !== '') return { text }
+  const available: Language[] = []
+  for (let i = 1; i < parts.length; i += 2) {
+    const lang = parts[i] as Language
+    if (lang === language) return { text: parts[i + 1].trim(), lang }
+    available.push(lang)
+  }
+  return { text: parts[2].trim(), lang: available[0], available }
 }
+export const localizedMarkdown = (text: string) => markdownEdition(text).text
 export const norm = (s: string) =>
   s
     .normalize('NFD')

@@ -1,3 +1,4 @@
+import type { RecordLabels } from '../record-labels'
 import type { ReactNode } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { clock, type Source } from '../evidence'
@@ -15,13 +16,14 @@ export function timeKey(nominal: string, unit: string) {
 }
 
 type Props = {
+  translate: RecordLabels['label']
   sources: Source[]
   selected?: string
   select: (cut?: string) => void
   children: (s: Source) => ReactNode
 }
 
-export function TimeComparison({ sources, selected, select, children }: Props) {
+export function TimeComparison({ sources, selected, select, children, translate }: Props) {
   if (sources.filter((s) => s.nominal).length < 12) return <>{sources.map(children)}</>
 
   const l = evidenceLabels(t)
@@ -133,7 +135,7 @@ export function TimeComparison({ sources, selected, select, children }: Props) {
                         className="link"
                         onClick={() => document.getElementById('source-' + s.id)?.focus()}
                       >
-                        {s.name} · {s.sourceVersion}
+                        {translate('name', s.name)} · {s.sourceVersion}
                       </button>
                     </th>
                     {values.map((value, i) => (

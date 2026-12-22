@@ -141,7 +141,7 @@ export function Editor({
               <select required value={studyId} onChange={(e) => setId(e.target.value)}>
                 {lab.studies.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.title}
+                    {lab.label('title', s.title)}
                   </option>
                 ))}
               </select>
@@ -433,7 +433,7 @@ export function Editor({
           {editor === 'approve' && st && (
             <>
               <h3>
-                {st.title} · v{st.revision}
+                {lab.label('title', st.title)} · v{st.revision}
               </h3>
               <Markdown value={st.question} />
               <p>

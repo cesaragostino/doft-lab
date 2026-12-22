@@ -8,6 +8,7 @@ import {
   type Source,
   type SourceLink,
 } from '../evidence.ts'
+import { readLabels } from '../record-labels.ts'
 import { validImageHeader, kinds, statuses, verdicts } from '../shared.ts'
 import type { Approval, Attachment, Entry, State, Study } from '../shared.ts'
 
@@ -95,6 +96,38 @@ async function readBody(request: Request, multipart = false) {
     if (bytes > limit) throw tooBig
   }
   throw failure(400, 'No se pudo leer el contenido.')
+}
+
+// Keep the private catalog out of static assets, application state, and exports.
+// The caller has passed the same authorization checks as for reading records.
+async function labels(env: LabEnv) {
+  const key = 'presentation/labels.json'
+  const max = 512 * 1024
+  try {
+    const blob = env.ATTACHMENTS
+      ? await env.ATTACHMENTS.get(key, 'stream')
+      : (await env.BUCKET?.get(key))?.body
+    if (blob) {
+      const reader = blob.getReader()
+      const decoder = new TextDecoder()
+      let bytes = 0
+      let text = ''
+      for (;;) {
+        const { value, done } = await reader.read()
+        if (done) break
+        bytes += value.byteLength
+        if (bytes > max) {
+          await reader.cancel()
+          return Response.json([], { headers })
+        }
+        text += decoder.decode(value, { stream: true })
+      }
+      return Response.json(readLabels(JSON.parse(text + decoder.decode())), { headers })
+    }
+  } catch {
+    // A missing or malformed translation must not hide the canonical records.
+  }
+  return Response.json([], { headers })
 }
 
 async function state(env: LabEnv, user: string, local: boolean, collaboration: boolean) {
@@ -437,6 +470,7 @@ export async function serve(
       for (const [key, value] of Object.entries(headers)) response.headers.set(key, value)
       return response
     }
+    if (method === 'GET' && path === '/api/labels') return await labels(env)
     if (method === 'GET' && path === '/api/state') return await state(env, user, local, collaboration)
     if (method === 'POST' && path === '/api/studies')
       return await saveStudy(request, env.DB, user, undefined, collaboration)

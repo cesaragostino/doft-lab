@@ -1,4 +1,4 @@
-import { localizedMarkdown } from './data'
+import { markdownEdition, languages, language, t } from './data'
 import remarkGfm from 'remark-gfm'
 import Markdown from 'react-markdown'
 import remarkMath from 'remark-math'
@@ -6,8 +6,15 @@ import rehypeKatex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
 
 export default function Text({ value }: { value: string }) {
+  const edition = markdownEdition(value)
   return (
-    <div className="prose">
+    <div className="prose" lang={edition.lang}>
+      {edition.available && (
+        <small className="edition-note" lang={language}>
+          {t('Texto disponible en ', 'Text available in ', 'Text verfügbar auf ')}
+          {edition.available.map((lang) => languages[lang]).join(' · ')}
+        </small>
+      )}
       <Markdown
         remarkPlugins={[remarkMath, remarkGfm]}
         rehypePlugins={[[rehypeKatex, { trust: false, maxExpand: 500, maxSize: 12 }]]}
@@ -30,7 +37,7 @@ export default function Text({ value }: { value: string }) {
             ),
         }}
       >
-        {localizedMarkdown(value)}
+        {edition.text}
       </Markdown>
     </div>
   )

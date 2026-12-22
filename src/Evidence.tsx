@@ -29,9 +29,9 @@ const linkTitle = () => t('Vincular a estudio', 'Link to study', 'Mit Studie ver
 const studyName = (lab: Lab, id: string, rev: number | null) => {
   const study = [...lab.studies, ...lab.data.history].find((s) => s.id === id && s.revision === rev)
   return (
-    (study?.title ?? lab.studies.find((x) => x.id === id)?.title) +
+    lab.label('title', study?.title ?? lab.studies.find((x) => x.id === id)?.title) +
     ' · ' +
-    (rev ? 'v' + rev : t('Sin versión', 'Unversioned', 'Ohne Version'))
+    (rev ? t('Estudio v', 'Study v', 'Studie v') + rev : t('Sin versión', 'Unversioned', 'Ohne Version'))
   )
 }
 const linked = (lab: Lab, v: Source, st: Study) =>
@@ -240,9 +240,9 @@ function EvidenceDialog({
           ) : dialog.mode === 'link' ? (
             <>
               <b>
-                {dialog.source.name} · {dialog.source.sourceVersion}
+                {lab.label('name', dialog.source.name)} · {dialog.source.sourceVersion}
               </b>
-              <p>{dialog.source.locator}</p>
+              <p>{lab.label('locator', dialog.source.locator)}</p>
               <label>
                 {t('Estudio y versión', 'Study and revision', 'Studie und Version')}
                 <select
@@ -253,7 +253,7 @@ function EvidenceDialog({
                   <option value="">{t('Elegir estudio', 'Choose a study', 'Studie wählen')}</option>
                   {targets.map((st) => (
                     <option key={st.id} value={st.id}>
-                      {st.title} · v{st.revision}
+                      {lab.label('title', st.title)} · v{st.revision}
                     </option>
                   ))}
                 </select>
@@ -263,7 +263,7 @@ function EvidenceDialog({
             <>
               <div>
                 <small>{studyName(lab, dialog.entry.studyId, dialog.entry.revision)}</small>
-                <h3>{dialog.entry.title}</h3>
+                <h3>{lab.label('title', dialog.entry.title)}</h3>
               </div>
               <div className="ev-fields">
                 {input('umfVersion')}
@@ -318,7 +318,7 @@ function EvidenceDialog({
     </Modal>
   )
 }
-function AssessmentRow({ a }: { a: Assessment }) {
+function AssessmentRow({ a, label }: { a: Assessment; label: Lab['label'] }) {
   const l = evidenceLabels(t)
   return (
     <section className="ev-assessment">
@@ -328,7 +328,7 @@ function AssessmentRow({ a }: { a: Assessment }) {
           UMF {a.umfVersion} · #{a.edition} · {date(a.createdAt, true)} · {author(a.author)}
         </small>
       </div>
-      <p>{a.claim}</p>
+      <p>{label('claim', a.claim)}</p>
       {protocol.some((k) => a[k]) && (
         <dl>
           {protocol.map(
@@ -336,7 +336,7 @@ function AssessmentRow({ a }: { a: Assessment }) {
               a[k] && (
                 <div key={k}>
                   <dt>{l[k]}</dt>
-                  <dd>{a[k]}</dd>
+                  <dd>{label(k, a[k])}</dd>
                 </div>
               ),
           )}
@@ -345,7 +345,7 @@ function AssessmentRow({ a }: { a: Assessment }) {
       <p>
         <b>{l.reason}</b>
         <br />
-        {a.reason}
+        {label('reason', a.reason)}
       </p>
     </section>
   )
@@ -430,7 +430,7 @@ function Report({
               {latest ? t('Nueva evaluación', 'New assessment', 'Neue Bewertung') : reviewTitle()}
             </button>
           </div>
-          <h2>{e.title}</h2>
+          <h2>{lab.label('title', e.title)}</h2>
           <details>
             <summary>
               {t('Lectura del Lab', 'Lab interpretation', 'Laborbefund')} · {verdictName[e.verdict!]}
@@ -438,7 +438,7 @@ function Report({
             <Markdown value={e.body} />
           </details>
           {latest ? (
-            <AssessmentRow a={latest} />
+            <AssessmentRow label={lab.label} a={latest} />
           ) : (
             <p>
               {l.pending}
@@ -452,7 +452,7 @@ function Report({
                 {previous.length}
               </summary>
               {previous.map((a) => (
-                <AssessmentRow key={a.id} a={a} />
+                <AssessmentRow label={lab.label} key={a.id} a={a} />
               ))}
             </details>
           )}
@@ -478,14 +478,14 @@ export function EvidencePage(props: View) {
       (!term ||
         norm(
           [
-            s.name,
+            lab.terms('name', s.name),
             s.sourceVersion,
             s.nominal,
             number(s.nominal),
             s.tick,
             s.unit,
-            s.locator,
-            s.method,
+            lab.terms('locator', s.locator),
+            lab.terms('method', s.method),
             s.sha256,
           ].join(' '),
         ).includes(term)),
@@ -495,7 +495,7 @@ export function EvidencePage(props: View) {
       {st && (
         <div className="ev-row">
           <a className="link" href={'#/study/' + st.id}>
-            {st.title}
+            {lab.label('title', st.title)}
           </a>
           <a className="link" href={'#/' + page}>
             {t('Todos los estudios', 'All studies', 'Alle Studien')}
@@ -565,12 +565,12 @@ export function EvidencePage(props: View) {
               )}
             </Empty>
           )}
-          <TimeComparison sources={list} selected={cut} select={selectCut}>
+          <TimeComparison translate={lab.label} sources={list} selected={cut} select={selectCut}>
             {(s) => (
               <article key={s.id} id={'source-' + s.id} tabIndex={-1} className="box ev-item">
                 <div className="ev-row">
                   <h2>
-                    {s.name} · {s.sourceVersion}
+                    {lab.label('name', s.name)} · {s.sourceVersion}
                   </h2>
                   {lab.studies.some((x) => !linked(lab, s, x)) && (
                     <button className="secondary" onClick={() => edit({ mode: 'link', source: s })}>
@@ -579,9 +579,9 @@ export function EvidencePage(props: View) {
                     </button>
                   )}
                 </div>
-                <p>{s.locator}</p>
+                <p>{lab.label('locator', s.locator)}</p>
                 <Time v={s} />
-                <p>{s.method}</p>
+                <p>{lab.label('method', s.method)}</p>
                 <details>
                   <summary>
                     {t('Procedencia', 'Provenance', 'Herkunft')} · {date(s.createdAt)}

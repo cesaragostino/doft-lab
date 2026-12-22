@@ -47,3 +47,10 @@ dialog footer {
     font-size: 15px;
   }
 }
+
+.prose .edition-note {
+  display: block;
+  color: #52656f;
+  font-size: 0.85rem;
+  margin-bottom: 0.8rem;
+}
