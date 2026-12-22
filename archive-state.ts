@@ -1,10 +1,20 @@
 import { kinds, statuses, verdicts } from './shared.ts'
 import type { State, Study } from './shared.ts'
+import {
+  assessmentFields,
+  outcomes,
+  sourceFields,
+  validAssessment,
+  validSource,
+  type Evidence,
+} from './evidence.ts'
 
-export type RecordsSnapshot = Pick<State, 'studies' | 'history' | 'entries' | 'files' | 'approvals'>
+type LegacyRecords = Pick<State, 'studies' | 'history' | 'entries' | 'files' | 'approvals'>
+export type RecordsSnapshot = LegacyRecords & Evidence
 
 type Check = (v: unknown) => boolean
 type Rules<T> = { [K in keyof T]: Check }
+type TableRules<T extends Record<keyof T, unknown[]>> = { [K in keyof T]: Rules<T[K][number]> }
 
 const id: Check = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v)
 const positiveInt = (v: unknown): v is number =>
@@ -51,7 +61,7 @@ const study = {
   status: oneOf(statuses),
   joint: (v) => v === 0 || v === 1,
 } satisfies Rules<Study>
-const tables = {
+const legacyTables = {
   studies: study,
   history: study,
   entries: {
@@ -72,7 +82,32 @@ const tables = {
     size: (v) => positiveInt(v) && v <= 20 * 1024 * 1024,
   },
   approvals: { ...stamp, studyId: id, revision: positiveInt },
-} satisfies { [K in keyof RecordsSnapshot]: Rules<RecordsSnapshot[K][number]> }
+} satisfies TableRules<LegacyRecords>
+
+function textRules<T extends Record<string, number>>(limits: T) {
+  const rules = {} as Rules<T>
+  for (const key in limits) rules[key] = text(limits[key], true)
+  return rules
+}
+
+const tables = {
+  ...legacyTables,
+  sources: { ...stamp, id, ...textRules(sourceFields) },
+  sourceLinks: { ...stamp, studyId: id, revision: positiveInt, sourceId: id },
+  assessments: {
+    ...stamp,
+    id,
+    entryId: id,
+    edition: positiveInt,
+    ...textRules(assessmentFields),
+    result: oneOf(outcomes),
+  },
+} satisfies TableRules<RecordsSnapshot>
+
+// Restore uses only these trusted identifiers, in foreign-key dependency order.
+export const archiveColumns = Object.fromEntries(
+  Object.entries(tables).map(([table, fields]) => [table, Object.keys(fields)]),
+)
 
 function exact(value: unknown, schema: object): value is Record<string, unknown> {
   return (
@@ -84,8 +119,17 @@ function exact(value: unknown, schema: object): value is Record<string, unknown>
   )
 }
 
+export function decodeRecords(value: unknown, version: 1 | 2): RecordsSnapshot {
+  if (version === 1) {
+    if (!exact(value, legacyTables)) throw new Error('La copia v1 debe contener cinco listas.')
+    value = { ...value, sources: [], sourceLinks: [], assessments: [] }
+  } else if (version !== 2) throw new Error('Versión de copia desconocida.')
+  validateRecords(value)
+  return value
+}
+
 function validateShape(value: unknown): asserts value is RecordsSnapshot {
-  if (!exact(value, tables)) throw new Error('La copia debe contener las cinco listas de registros.')
+  if (!exact(value, tables)) throw new Error('La copia v2 debe contener ocho listas.')
   for (const [table, rules] of Object.entries(tables)) {
     const rows = value[table]
     if (!Array.isArray(rows)) throw new Error(`Se esperaba una lista en ${table}.`)
@@ -137,10 +181,10 @@ export function validateRecords(value: unknown): asserts value is RecordsSnapsho
     approvals.set(key, authors)
   }
 
-  const entries = new Set<string>()
+  const entries = new Map<string, State['entries'][number]>()
   for (const e of value.entries) {
     if (entries.has(e.id)) throw new Error('Hay entradas duplicadas.')
-    entries.add(e.id)
+    entries.set(e.id, e)
     if ((e.kind === 'finding') !== (e.verdict !== null))
       throw new Error('Cada hallazgo necesita un resultado y sólo los hallazgos lo admiten.')
     const study = studies.get(e.studyId)
@@ -160,5 +204,41 @@ export function validateRecords(value: unknown): asserts value is RecordsSnapsho
     if (files.has(f.id)) throw new Error('Hay adjuntos duplicados.')
     if (!studies.has(f.studyId)) throw new Error('Un adjunto cita un estudio inexistente.')
     files.add(f.id)
+  }
+
+  const sources = new Set<string>()
+  for (const source of value.sources) {
+    if (sources.has(source.id)) throw new Error('Hay fuentes duplicadas.')
+    if (!validSource(source)) throw new Error('Los datos de una fuente son inválidos.')
+    sources.add(source.id)
+  }
+  const links = new Set<string>()
+  for (const link of value.sourceLinks) {
+    const study = studies.get(link.studyId)
+    if (!study || link.revision > study.revision || !sources.has(link.sourceId))
+      throw new Error('Un vínculo cita una fuente o versión de estudio inexistente.')
+    const key = link.sourceId + ':' + link.studyId + ':' + link.revision
+    if (links.has(key)) throw new Error('Hay vínculos de fuentes duplicados.')
+    links.add(key)
+  }
+
+  const assessments = new Set<string>()
+  const editions = new Map<string, Set<number>>()
+  for (const a of value.assessments) {
+    if (assessments.has(a.id)) throw new Error('Hay evaluaciones duplicadas.')
+    assessments.add(a.id)
+    if (entries.get(a.entryId)?.kind !== 'finding')
+      throw new Error('Una evaluación debe corresponder a un hallazgo.')
+    if (!validAssessment(a)) throw new Error('Los datos de una evaluación son inválidos.')
+    const key = a.entryId + ':' + a.umfVersion
+    const series = editions.get(key) ?? new Set<number>()
+    if (series.has(a.edition)) throw new Error('Hay ediciones de evaluación duplicadas.')
+    series.add(a.edition)
+    editions.set(key, series)
+  }
+  // Editions can arrive newest first. Bound this check by the row count, never by an input edition.
+  for (const series of editions.values()) {
+    for (let n = 1; n <= series.size; n++)
+      if (!series.has(n)) throw new Error('Faltan ediciones de una evaluación.')
   }
 }

@@ -33,7 +33,14 @@ function sample() {
     history: [study],
     approvals: [approval],
     entries: [
-      { ...approval, id: 'e', title: 'Observación', body: 'Δt ≠ 0', kind: 'note', verdict: null },
+      {
+        ...approval,
+        id: 'e',
+        title: 'Observación',
+        body: 'Δt ≠ 0',
+        kind: 'finding',
+        verdict: 'observation',
+      },
     ],
     files: Array.from(contents, ([id, blob]) => ({
       ...stamp,
@@ -42,6 +49,41 @@ function sample() {
       name: 'Datos de medición.CSV',
       size: blob.size,
     })),
+    sources: [
+      {
+        ...stamp,
+        id: 's',
+        name: 'Reloj',
+        sourceVersion: 'v1',
+        locator: 'serie.csv',
+        sha256: '',
+        method: 'Observación',
+        nominal: '1.00',
+        tick: '99',
+        step: '0.01000',
+        stride: '4',
+        tolerance: '0.01',
+        unit: 'u.t.',
+      },
+    ],
+    sourceLinks: [{ ...approval, sourceId: 's' }],
+    assessments: [
+      {
+        ...stamp,
+        id: 'a',
+        entryId: 'e',
+        edition: 1,
+        umfVersion: 'demo',
+        claim: 'Orden',
+        origin: '',
+        horizon: '',
+        metric: '',
+        baseline: '',
+        holdout: '',
+        reason: 'Exploración',
+        result: 'untested',
+      },
+    ],
   }
 }
 
@@ -66,7 +108,7 @@ async function repack(parts) {
 }
 
 test('exporta y lee una copia vacía sin solicitar adjuntos', async () => {
-  const empty = { studies: [], entries: [], history: [], approvals: [], files: [] }
+  const empty = Object.fromEntries(Object.keys(sample()).map((key) => [key, []]))
   const blob = await writeBackup(empty, '', assert.fail, signal, () => {})
   assert.deepEqual(await readBackup(blob, assert.fail), empty)
 })
@@ -84,6 +126,7 @@ test('conserva Unicode, historial y archivos homónimos con sus propios datos y 
   assert.equal(await parts.get('bitacora.md').text(), markdown)
   assert.deepEqual(JSON.parse(await parts.get('records.json').text()), records)
   const manifest = JSON.parse(await parts.get('manifest.json').text())
+  assert.equal(manifest.version, 2)
   assert.deepEqual(manifest.items.map((item) => item.path).sort(), [
     'attachments/a.csv',
     'attachments/b.csv',
@@ -114,6 +157,61 @@ test('conserva Unicode, historial y archivos homónimos con sus propios datos y 
   assert.deepEqual(result, records)
   assert.equal(restored.size, 2)
   for (const [id, data] of contents) assert.equal(restored.get(id), await data.text())
+})
+
+test('lee v1 con cinco listas y exige que el contenido coincida con la versión declarada', async () => {
+  const records = sample()
+  const { studies, history, entries, files, approvals } = records
+  const legacy = { studies, history, entries, files, approvals }
+  const parts = await unpack(await writeBackup(records, markdown, load, signal, () => {}))
+  async function fixture(version, data) {
+    const manifest = JSON.parse(await parts.get('manifest.json').text())
+    manifest.version = version
+    const json = JSON.stringify(data)
+    const part = new Blob([json])
+    Object.assign(
+      manifest.items.find((item) => item.path === 'records.json'),
+      {
+        size: part.size,
+        sha256: createHash('sha256').update(json).digest('hex'),
+      },
+    )
+    parts.set('manifest.json', new Blob([JSON.stringify(manifest)]))
+    parts.set('records.json', part)
+    return repack(parts)
+  }
+  const restoredFiles = []
+  const restored = await readBackup(await fixture(1, legacy), async (file, blob) => {
+    restoredFiles.push(file.id)
+    assert.equal(await blob.text(), await contents.get(file.id).text())
+  })
+  assert.deepEqual(restoredFiles, ['a', 'b'])
+  assert.deepEqual(restored, { ...legacy, sources: [], sourceLinks: [], assessments: [] })
+  assert.deepEqual(
+    await readBackup(await writeBackup(restored, markdown, load, signal, () => {})),
+    restored,
+  )
+  await assert.rejects(
+    writeBackup(legacy, markdown, load, signal, () => {}),
+    /ocho listas/,
+  )
+  for (const [version, invalid] of [
+    [1, records],
+    [1, { ...legacy, sources: [] }],
+    [2, legacy],
+    [2, { ...records, sourceLinks: undefined }],
+    [2, { ...records, assessments: [{ ...records.assessments[0], edition: 2 }] }],
+    [2, { ...records, sources: [{ ...records.sources[0], extra: true }] }],
+    [2, { ...records, sourceLinks: [{ ...records.sourceLinks[0], author: undefined }] }],
+    ['2', records],
+    [3, records],
+  ]) {
+    const delivered = []
+    await assert.rejects(
+      readBackup(await fixture(version, invalid), async (file) => delivered.push(file.id)),
+    )
+    assert.deepEqual(delivered, [])
+  }
 })
 
 test('descarta la exportación si recibe un adjunto truncado o si se cancela a mitad de la descarga', async () => {

@@ -3,29 +3,10 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { checksum } from '../archive.ts'
+import { archiveColumns as columns } from '../archive-state.ts'
 import local from '../worker/local.ts'
 import { localCommands, localConfig, restoreDirectory } from './local-config.mjs'
 import { readBackup } from './read-backup.mjs'
-
-const study = [
-  'id',
-  'title',
-  'question',
-  'topic',
-  'status',
-  'createdAt',
-  'updatedAt',
-  'author',
-  'revision',
-  'joint',
-]
-const columns = {
-  studies: study,
-  history: study,
-  entries: ['id', 'studyId', 'title', 'body', 'kind', 'verdict', 'author', 'createdAt', 'revision'],
-  approvals: ['studyId', 'revision', 'author', 'createdAt'],
-  files: ['id', 'studyId', 'name', 'size', 'author', 'createdAt'],
-}
 
 async function populate(env, blob) {
   const records = await readBackup(blob, async (file, data) => {
@@ -119,6 +100,9 @@ try {
       count(records.entries, 'entrada', 'entradas'),
       count(records.approvals, 'aprobación', 'aprobaciones'),
       count(records.files, 'adjunto', 'adjuntos'),
+      count(records.sources, 'fuente', 'fuentes'),
+      count(records.sourceLinks, 'vínculo', 'vínculos'),
+      count(records.assessments, 'evaluación', 'evaluaciones'),
     ].join(' · '),
   )
   if (!verify) console.log('Para abrirla, ejecutá npm run restored -- ' + name)

@@ -7,6 +7,7 @@ import { exportJWK, generateKeyPair, SignJWT } from 'jose'
 import worker from '../worker/index.ts'
 import local from '../worker/local.ts'
 import { serve } from '../worker/lab.ts'
+import { clock, clockFields } from '../evidence.ts'
 
 const origin = 'http://localhost:8787'
 const study = { title: 'Test', question: 'What changes?', topic: 'Time', status: 'idea' }
@@ -21,6 +22,7 @@ function fixtures(t) {
   t.after(() => db.close())
   db.exec(readFileSync(new URL('../migrations/0001_lab.sql', import.meta.url), 'utf8'))
   db.exec(readFileSync(new URL('../migrations/0002_joint.sql', import.meta.url), 'utf8'))
+  db.exec(readFileSync(new URL('../migrations/0003_evidence.sql', import.meta.url), 'utf8'))
   const DB = {
     prepare(sql) {
       const stmt = db.prepare(sql)
@@ -269,4 +271,250 @@ test('only approved file types are stored, private downloads ignore the supplied
   assert.match(file.headers.get('Cache-Control'), /no-store/)
   assert.equal((await state()).files.length, 1)
   assert.equal(stored.size, 1)
+})
+
+const document = {
+  name: 'Synthetic pulse series',
+  sourceVersion: 'sample-A',
+  locator: 'fixtures/pulses.csv#row=8',
+  method: 'Sample the meter every seventeen ticks.',
+}
+const measurement = {
+  ...document,
+  sha256: 'ab'.repeat(32),
+  nominal: '9007.199254741000',
+  tick: '9007199254740993', // One above the largest exactly consecutive integer in a double.
+  step: '0.000000000001',
+  stride: '17',
+  tolerance: '0.000000000007',
+  unit: 's',
+}
+
+test('clock keeps exact decimal scale and includes the tolerance boundary in both directions', () => {
+  assert.deepEqual(clock(measurement), {
+    actual: '9007.199254740993',
+    delta: '-0.000000000007',
+    spacing: '0.000000000017',
+    within: true,
+  })
+  assert.equal(clock({ ...measurement, tolerance: '0.000000000006' }).within, false)
+  const fast = {
+    nominal: '1.26000000',
+    tick: '101',
+    step: '0.01250',
+    stride: '8',
+    tolerance: '0.0025',
+    unit: 'ms',
+  }
+  assert.deepEqual(clock(fast), {
+    actual: '1.26250',
+    delta: '0.00250000',
+    spacing: '0.10000',
+    within: true,
+  })
+  assert.equal(clock({ ...fast, tolerance: '0.002499999' }).within, false)
+  assert.deepEqual(
+    clock({ nominal: '0', tick: '0', step: '2', stride: '6', tolerance: '0', unit: 's' }),
+    {
+      actual: '0',
+      delta: '0',
+      spacing: '12',
+      within: true,
+    },
+  )
+  for (const key of clockFields) assert.equal(clock({ ...measurement, [key]: '' }), null, key)
+})
+
+test('sources preserve measurement precision, accept untimed documents and retain earlier versions', async (t) => {
+  const { api, state } = fixtures(t)
+  const post = (data) => api('/api/sources', 'POST', data)
+  const original = await post({
+    ...measurement,
+    id: 'client-id',
+    author: 'client',
+    createdAt: 'yesterday',
+  })
+  assert.equal(original.status, 201)
+  const first = await original.json()
+  assert.equal(first.author, 'local@localhost')
+  assert.notEqual(first.id, 'client-id')
+  assert.ok(Number.isFinite(Date.parse(first.createdAt)))
+  const { id, author, createdAt, ...values } = first
+  assert.deepEqual(values, measurement)
+  const updated = await post({ ...measurement, sourceVersion: 'sample-B', tolerance: '0' })
+  assert.equal(updated.status, 201)
+  const second = await updated.json()
+  assert.notEqual(first.id, second.id)
+  const untimed = await post({
+    ...document,
+    name: 'Instrument notes',
+    locator: 'fixtures/notes.txt',
+    method: 'Read the calibration record.',
+  })
+  assert.equal(untimed.status, 201)
+  const notes = await untimed.json()
+  for (const key of clockFields) assert.equal(notes[key], '')
+  assert.equal(clock(notes), null)
+  assert.equal((await api('/api/sources/' + id, 'PUT', measurement)).status, 404)
+  const { sources } = await state()
+  assert.equal(sources.length, 3)
+  assert.deepEqual(
+    sources.find((s) => s.id === id),
+    first,
+  )
+  assert.deepEqual(
+    sources.find((s) => s.id === notes.id),
+    notes,
+  )
+  const later = sources.find((s) => s.id === second.id)
+  assert.deepEqual(later, second)
+  assert.equal(clock(later).within, false)
+})
+
+test('sources reject incomplete provenance, invalid checksums and malformed or partial clocks', async (t) => {
+  const { api, state } = fixtures(t)
+  for (const key of [...Object.keys(document), ...clockFields]) {
+    assert.equal((await api('/api/sources', 'POST', { ...measurement, [key]: '  ' })).status, 400, key)
+  }
+  for (const fields of [
+    { sha256: 'a'.repeat(63) },
+    { sha256: 'g'.repeat(64) },
+    { locator: 'x'.repeat(501) },
+    { tick: 13 },
+    { tick: '-1' },
+    { tick: '1234567890123456789' },
+    { stride: '0' },
+    { stride: '2.5' },
+    { step: '0.00' },
+    { step: '1e-2' },
+    { step: '0.1234567890123' },
+    { nominal: '2,5' },
+    { tolerance: '-1' },
+  ]) {
+    const res = await api('/api/sources', 'POST', { ...measurement, ...fields })
+    assert.equal(res.status, 400, JSON.stringify(fields))
+  }
+  assert.deepEqual((await state()).sources, [])
+})
+
+test('source links use the current study revision and duplicate concurrent links only succeed once', async (t) => {
+  const { api, state } = fixtures(t)
+  const { id: sourceId } = await (await api('/api/sources', 'POST', measurement)).json()
+  const { id: studyId } = await (await api('/api/studies', 'POST', study)).json()
+  const link = (overrides = {}) =>
+    api('/api/source-links', 'POST', { sourceId, studyId, revision: 1, author: 'client', ...overrides })
+  for (const revision of [0, 1.5, '1']) assert.equal((await link({ revision })).status, 400)
+  assert.equal((await link({ sourceId: 'missing' })).status, 409)
+  assert.equal((await link({ studyId: 'missing' })).status, 409)
+  assert.equal((await link({ revision: 2 })).status, 409)
+  const attempts = await Promise.all([link(), link()])
+  assert.deepEqual(attempts.map((r) => r.status).sort(), [201, 409])
+  const linked = await attempts.find((r) => r.status === 201).json()
+  assert.ok(Number.isFinite(Date.parse(linked.createdAt)))
+  assert.deepEqual(linked, {
+    sourceId,
+    studyId,
+    revision: 1,
+    author: 'local@localhost',
+    createdAt: linked.createdAt,
+  })
+  assert.equal(
+    (await api('/api/studies/' + studyId, 'PUT', { ...study, title: 'New revision', revision: 1 }))
+      .status,
+    200,
+  )
+  assert.deepEqual((await state()).sourceLinks, [linked])
+  const { id: other } = await (await api('/api/sources', 'POST', document)).json()
+  assert.equal((await link({ sourceId: other })).status, 409)
+  assert.equal((await link({ revision: 2 })).status, 201)
+  const { sourceLinks } = await state()
+  assert.deepEqual(sourceLinks.map((l) => l.revision).sort(), [1, 2])
+  assert.ok(sourceLinks.every((l) => l.studyId === studyId && l.sourceId === sourceId))
+})
+
+test('forecast assessments are separate from findings and versioned by finding and manuscript', async (t) => {
+  const { api, state } = fixtures(t)
+  const { id: studyId } = await (await api('/api/studies', 'POST', study)).json()
+  const createEntry = async (kind) => {
+    const res = await api('/api/entries', 'POST', {
+      studyId,
+      revision: 1,
+      kind,
+      title: 'Pulse timing',
+      body: 'Synthetic observation.',
+      verdict: kind === 'finding' ? 'observation' : null,
+    })
+    assert.equal(res.status, 201)
+    return res.json()
+  }
+  const note = await createEntry('note')
+  const finding = await createEntry('finding')
+  const other = await createEntry('finding')
+  const pending = {
+    entryId: finding.id,
+    edition: 1,
+    umfVersion: 'sample-A',
+    claim: 'Predict the peak.',
+    reason: 'No validation run yet.',
+    result: 'untested',
+  }
+  const tested = {
+    ...pending,
+    edition: 2,
+    origin: 'Pulse onset',
+    horizon: '8 seconds',
+    metric: 'Absolute peak error',
+    baseline: 'Moving average',
+    holdout: 'Reserved pulse sequence',
+    reason: 'Matched the baseline.',
+    result: 'inconclusive',
+  }
+  const post = (data) => api('/api/assessments', 'POST', data)
+  for (const key of ['claim', 'umfVersion', 'reason', 'entryId']) {
+    assert.equal((await post({ ...pending, [key]: ' ' })).status, 400, key)
+  }
+  for (const result of ['inconclusive', 'supported', 'unsupported']) {
+    for (const key of ['origin', 'horizon', 'metric', 'baseline', 'holdout']) {
+      assert.equal(
+        (await post({ ...tested, edition: 1, result, [key]: '' })).status,
+        400,
+        result + ' ' + key,
+      )
+    }
+  }
+  for (const edition of [-1, 0, '1', 1.5])
+    assert.equal((await post({ ...pending, edition })).status, 400)
+  assert.equal((await post({ ...pending, result: 'observation' })).status, 400)
+  assert.equal((await post({ ...pending, entryId: 'missing' })).status, 409)
+  assert.equal((await post({ ...pending, entryId: note.id })).status, 409)
+  assert.equal((await post(tested)).status, 409)
+  assert.deepEqual((await state()).assessments, [])
+  const firstResponse = await post({ ...pending, author: 'client' })
+  assert.equal(firstResponse.status, 201)
+  const first = await firstResponse.json()
+  assert.equal(first.author, 'local@localhost')
+  assert.equal(first.result, 'untested')
+  assert.equal((await post({ ...tested, edition: 3 })).status, 409)
+  const updates = [tested, { ...tested, reason: 'Concurrent edit.' }]
+  const attempts = await Promise.all(updates.map(post))
+  assert.deepEqual(attempts.map((r) => r.status).sort(), [201, 409])
+  const winner = attempts.findIndex((r) => r.status === 201)
+  const second = await attempts[winner].json()
+  for (const [key, value] of Object.entries(updates[winner])) assert.equal(second[key], value, key)
+  assert.notEqual(second.id, first.id)
+  assert.equal((await post(pending)).status, 409)
+  assert.equal((await post({ ...pending, umfVersion: 'sample-B' })).status, 201)
+  assert.equal((await post({ ...pending, entryId: other.id })).status, 201)
+  const { assessments, entries } = await state()
+  assert.equal(assessments.length, 4)
+  assert.deepEqual(
+    assessments
+      .filter((a) => a.entryId === finding.id && a.umfVersion === pending.umfVersion)
+      .sort((a, b) => a.edition - b.edition),
+    [first, second],
+  )
+  assert.deepEqual(
+    entries.find((e) => e.id === finding.id),
+    finding,
+  )
 })

@@ -1,3 +1,4 @@
+import type { Evidence } from './evidence.ts'
 export const statuses = ['idea', 'active', 'review', 'closed'] as const
 export const kinds = ['note', 'hypothesis', 'experiment', 'finding', 'comment'] as const
 export const verdicts = ['observation', 'supported', 'inconclusive', 'unsupported', 'withdrawn'] as const
@@ -42,7 +43,7 @@ export interface Approval {
   author: string
   createdAt: string
 }
-export interface State {
+export interface State extends Evidence {
   user: string
   local: boolean
   collaboration: boolean

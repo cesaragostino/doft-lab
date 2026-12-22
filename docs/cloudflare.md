@@ -10,7 +10,7 @@ El plan gratuito de [Workers](https://developers.cloudflare.com/workers/platform
 
 1. Creá una base D1 y un espacio de nombres de Workers KV exclusivos del laboratorio. La configuración de ejemplo utiliza KV para los adjuntos. El emulador local conserva su almacenamiento anterior. Si ya usás R2, mantené el enlace `BUCKET` en lugar de `ATTACHMENTS` hasta migrar y verificar todos los archivos.
 2. Copiá `wrangler.example.jsonc` a `wrangler.jsonc` en el entorno privado de despliegue. Completá el nombre e identificador de la base y el identificador del espacio KV. Conservá los enlaces `DB`, `ATTACHMENTS` y `ASSETS`, con `run_worker_first` activado y `preview_urls` desactivado. Dejá la configuración efectiva fuera de Git.
-3. Aplicá en la base remota las [migraciones de D1](https://developers.cloudflare.com/d1/reference/migrations/) pendientes, empezando por `migrations/0001_lab.sql`. Verificá las tablas de estudios, historial, entradas, archivos y aprobaciones.
+3. Aplicá en la base remota las [migraciones de D1](https://developers.cloudflare.com/d1/reference/migrations/) pendientes, empezando por `migrations/0001_lab.sql`. Verificá las tablas de estudios, historial, entradas, archivos, aprobaciones, fuentes, vínculos y evaluaciones (migración `0003_evidence.sql`).
 
 ## Primera publicación manual
 

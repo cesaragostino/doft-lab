@@ -59,6 +59,9 @@ async function checkBackup(download, data, attachment) {
       entries: journal,
       approvals,
       files,
+      sources: data.sources,
+      sourceLinks: data.sourceLinks,
+      assessments: data.assessments,
     })
     const path = 'attachments/' + attachment.id + '.csv'
     assert.equal(await text(path), 't,y\n0,1')
@@ -104,11 +107,71 @@ try {
   await page.waitForSelector('.entry')
   await click('.tabs a[href$="/findings"]')
   await button('Nuevo hallazgo')
+  await button('Usar tabla de premisas y resultados')
+  await button('Vista previa')
+  await page.locator('dialog table').nth(1).waitFor()
+  await page.locator('dialog').getByRole('button', { name: 'Editar' }).click()
   await fill('Sin diferencia', 'No encontramos evidencia suficiente.')
   await page.selectOption('dialog .fieldsrow select:last-of-type >> nth=1', 'inconclusive')
   await submit()
   await page.waitForSelector('.inconclusive')
   console.log('OK · entrada, ecuación, tabla y resultado inconcluso')
+  const detail = page.url().split('/findings')[0]
+  const populate = async (fields) => {
+    for (const [key, value] of Object.entries(fields))
+      await page.fill('dialog [name="' + key + '"]', value)
+  }
+  const saveEvidence = async () => {
+    await button('Guardar')
+    await page.waitForSelector('dialog', { state: 'detached' })
+  }
+  await click('.es-links a[href^="#/sources"]')
+  await button('Nueva fuente')
+  await page.check('dialog input[type=checkbox]')
+  await populate({
+    name: title,
+    sourceVersion: 'Serie A',
+    locator: 'sample.csv · 5',
+    method: 'Serie de prueba',
+    nominal: '5',
+    tick: '4999',
+    step: '0,00100',
+    stride: '8',
+    tolerance: '0,01',
+    unit: 's',
+  })
+  await page.getByText('4,99900 s').waitFor()
+  await saveEvidence()
+  const item = page.locator('.ev-item').filter({ hasText: title })
+  await item.getByRole('button', { name: 'Vincular a estudio' }).click()
+  await saveEvidence()
+  await item.locator('.ev-links a').click()
+  await click('.es-links a[href^="#/umf"]')
+  await button('Evaluar pronóstico')
+  await populate({ umfVersion: 'Test 1', claim: 'Prueba retrospectiva', reason: 'Sin reserva' })
+  await saveEvidence()
+  await page.locator('.ev-assessment p').filter({ hasText: 'Sin reserva' }).waitFor()
+  await button('Nueva evaluación')
+  await page.selectOption('dialog [name=result]', 'inconclusive')
+  await populate({
+    origin: 'Inicio',
+    horizon: '20 s',
+    metric: 'Error absoluto',
+    baseline: 'Tendencia',
+    holdout: 'Serie B',
+    reason: 'Muestra insuficiente',
+  })
+  await saveEvidence()
+  await page.getByText('Evaluaciones anteriores', { exact: false }).click()
+  await page.locator('.ev-assessment p').filter({ hasText: 'Sin reserva' }).waitFor()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await button('Deutsch')
+  await page.getByRole('heading', { name: 'UMF-Prognosebericht' }).waitFor()
+  assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
+  await button('Español')
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto(detail)
+  console.log('OK · premisas, tiempos efectivos, fuentes compartidas y revisión UMF')
   await click('.tabs a[href$="/files"]')
   await button('Adjuntar archivo')
   await page.setInputFiles('input[type=file]', {
@@ -149,7 +212,8 @@ try {
   await button('Cerrar')
   console.log('OK · cancelar, cerrar y volver a descargar un ZIP completo para usar sin conexión')
   await page.setViewportSize({ width: 390, height: 844 })
-  await click('.lang')
+  await button('English')
+  await page.locator('html[lang=en]').waitFor()
   await page.getByRole('button', { name: 'Attach file' }).waitFor()
   await button('Menu')
   await button('Export')
@@ -162,9 +226,112 @@ try {
   await page.getByRole('heading', { name: 'Overview' }).waitFor()
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
   assert.equal(downloads.length, 1)
-  assert.deepEqual(failures, [])
   console.log('OK · vista móvil e inglés')
+  await button('Deutsch')
+  await page.getByRole('heading', { name: 'Übersicht' }).waitFor()
+  await page.reload()
+  await page.locator('html[lang=de]').waitFor()
+  await page.getByRole('heading', { name: 'Übersicht' }).waitFor()
+  assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
+  await button('Neuer Eintrag')
+  const draft = 'Zeit t = 12,5'
+  await fill(title, draft)
+  await page.locator('dialog').getByRole('button', { name: 'Español' }).click()
+  await page.getByRole('heading', { name: 'Nueva entrada' }).waitFor()
+  assert.equal(await page.inputValue('dialog input[data-start]'), title)
+  assert.equal(await page.inputValue('dialog textarea'), draft)
+  await page.locator('dialog').getByRole('button', { name: 'Deutsch' }).click()
+  await button('Abbrechen')
+  await button('Änderungen verwerfen')
+  await button('Menü')
+  await button('Exportieren')
+  await page.getByRole('heading', { name: 'Vollständige Sicherung · ZIP' }).waitFor()
+  assert.ok(await page.locator('dialog').evaluate((el) => el.scrollWidth <= el.clientWidth))
+  const markdown = await file('dialog .option:last-of-type')
+  assert.ok(markdown.includes('## Dateien'))
+  assert.ok(markdown.includes('UMF-Prognosebericht'))
+  assert.ok(markdown.includes('Quellenkatalog'))
+  assert.ok(markdown.includes('Muestra insuficiente'))
+  assert.ok(markdown.includes('Nicht eindeutig'))
+  assert.ok(markdown.includes('No encontramos evidencia suficiente.'))
+  await button('Schließen')
+  await button('Español')
+  await page.getByRole('heading', { name: 'Vista general' }).waitFor()
+  assert.deepEqual(failures, [])
+  console.log('OK · alemán, persistencia, borrador y exportación sin traducir los datos')
+
+  await page.setViewportSize({ width: 1280, height: 900 })
+  const pendingLink = page.locator('.mainnav a[href="#/pending"]')
+  const pendingCount = async () => Number(await pendingLink.locator('span').textContent())
+  const prior = await pendingCount()
+  const ideaTitle = title + ' · idea'
+  const idea = page.locator('.idea-row').filter({ hasText: ideaTitle })
+  const approval = page.getByRole('button', { name: 'Aprobar versión', exact: true })
+  await pendingLink.click()
+  await button('Nueva idea')
+  const status = page.locator('dialog .fieldsrow select')
+  assert.equal(await status.inputValue(), 'idea')
+  assert.ok(await status.isDisabled())
+  await fill(ideaTitle, '¿Se repite el pulso de prueba?')
+  await page.fill('dialog input[list="topics"]', 'Reloj sintético')
+  await submit()
+  await page.getByRole('heading', { name: ideaTitle }).waitFor()
+  assert.equal(await approval.count(), 0)
+  assert.equal(await pendingCount(), prior + 1)
+  await button('Nueva entrada')
+  await fill('Nota de prueba', 'Conservar la pregunta para medirla después.')
+  await submit()
+  await page.locator('.entry').filter({ hasText: 'Nota de prueba' }).waitFor()
+  await pendingLink.click()
+  await page.getByRole('heading', { name: 'Ideas pendientes' }).waitFor()
+  await page.fill('.idea-filters input', 'reloj sintetico')
+  await idea.getByText('Reloj sintético').waitFor()
+  assert.equal(await pendingCount(), prior + 1)
+  await idea.locator('a').click()
+  await button('Nueva entrada')
+  await page.selectOption('dialog .fieldsrow select', 'experiment')
+  await fill('Ensayo de pulsos', 'Se registraron dos pulsos ficticios.')
+  await submit()
+  await page.locator('.idea-progress .idea-work').filter({ hasText: 'Experimento' }).waitFor()
+  assert.equal(await approval.count(), 0)
+  assert.equal(await pendingCount(), prior)
+  await pendingLink.click()
+  await page.getByRole('heading', { name: 'Ideas pendientes' }).waitFor()
+  assert.equal(await idea.count(), 0)
+  await click('.idea-filters a[href="#/pending/done"]')
+  await page.getByRole('heading', { name: 'Ideas realizadas' }).waitFor()
+  await idea.locator('.idea-work').filter({ hasText: 'Experimento' }).waitFor()
+  const after = await (await page.request.get('http://127.0.0.1:8791/api/state')).json()
+  const ideaId = after.studies.find((s) => s.title === ideaTitle).id
+  assert.ok(!after.approvals.some((a) => a.studyId === ideaId))
+  const experiment = after.entries.find((e) => e.studyId === ideaId && e.kind === 'experiment')
+  const note = after.entries.find((e) => e.studyId === ideaId && e.kind === 'note')
+  await page.route('**/api/state', (route) => {
+    const mock = structuredClone(after)
+    const study = mock.studies.find((s) => s.id === ideaId)
+    mock.history.push({ ...study, status: 'active' })
+    study.revision++
+    mock.entries.find((e) => e.id === experiment.id).body =
+      '<!-- lang:es -->\n[Ensayo de prueba](#/journal/' + note.id + ')\n<!-- lang:de -->\nTestversuch'
+    return route.fulfill({ json: mock })
+  })
+  await page.reload()
+  await pendingLink.click()
+  await idea.waitFor()
+  assert.equal(await pendingCount(), prior + 1)
+  await page.goto('http://127.0.0.1:8791/#/journal/' + experiment.id)
+  await page.getByRole('link', { name: 'Ensayo de prueba' }).waitFor()
+  await button('Deutsch')
+  await page.locator('.standalone-entry .prose').getByText('Testversuch').waitFor()
+  assert.equal(await page.getByRole('link', { name: 'Ensayo de prueba' }).count(), 0)
+  await button('Español')
+  await page.getByRole('link', { name: 'Ensayo de prueba' }).click()
+  await page.locator('.standalone-entry .posttitle').filter({ hasText: 'Nota de prueba' }).waitFor()
+  assert.deepEqual(failures, [])
+  console.log('OK · entradas bilingües, enlaces directos y experimentos anteriores a la idea')
+  console.log('OK · la nota mantiene la idea pendiente y el experimento la realiza sin aprobaciones')
 } catch (e) {
+  await page.screenshot({ path: 'test-results/smoke-error.png' })
   console.error(failures, await page.locator('[role=alert]').allTextContents())
   throw e
 } finally {

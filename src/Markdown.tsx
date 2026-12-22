@@ -1,3 +1,4 @@
+import { localizedMarkdown } from './data'
 import remarkGfm from 'remark-gfm'
 import Markdown from 'react-markdown'
 import remarkMath from 'remark-math'
@@ -12,7 +13,9 @@ export default function Text({ value }: { value: string }) {
         rehypePlugins={[[rehypeKatex, { trust: false, maxExpand: 500, maxSize: 12 }]]}
         components={{
           a: ({ children, href }) =>
-            href && /^(https?:\/\/|\/api\/files\/[\w-]+$)/.test(href) ? (
+            href && /^#\/(?:journal|sources|umf|study)\/[\w-]+$/.test(href) ? (
+              <a href={href}>{children}</a>
+            ) : href && /^(https?:\/\/|\/api\/files\/[\w-]+$)/.test(href) ? (
               <a href={href} target="_blank" rel="noopener noreferrer">
                 {children}
               </a>
@@ -27,7 +30,7 @@ export default function Text({ value }: { value: string }) {
             ),
         }}
       >
-        {value}
+        {localizedMarkdown(value)}
       </Markdown>
     </div>
   )

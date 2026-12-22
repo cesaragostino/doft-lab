@@ -10,7 +10,7 @@ import {
   version,
   verifyAttachment,
 } from '../archive.ts'
-import { validateRecords } from '../archive-state.ts'
+import { decodeRecords } from '../archive-state.ts'
 
 function limit(path) {
   if (path === 'manifest.json') return manifestLimit
@@ -22,7 +22,8 @@ function limit(path) {
 function parseManifest(manifest, entries) {
   if (
     manifest?.format !== format ||
-    manifest.version !== version ||
+    Object.keys(manifest).length !== 4 ||
+    (manifest.version !== 1 && manifest.version !== version) ||
     typeof manifest.createdAt !== 'string' ||
     !Number.isFinite(Date.parse(manifest.createdAt)) ||
     new Date(manifest.createdAt).toISOString() !== manifest.createdAt ||
@@ -34,6 +35,7 @@ function parseManifest(manifest, entries) {
   for (const item of manifest.items) {
     if (
       !item ||
+      Object.keys(item).length !== 3 ||
       item.path === 'manifest.json' ||
       items.has(item.path) ||
       !entries.has(item.path) ||
@@ -78,15 +80,15 @@ export async function readBackup(blob, onFile = async () => {}) {
     }
     const decoder = new TextDecoder('utf-8', { fatal: true })
     const json = async (blob) => JSON.parse(decoder.decode(await blob.arrayBuffer()))
-    const items = parseManifest(await json(await extract('manifest.json')), entries)
+    const manifest = await json(await extract('manifest.json'))
+    const items = parseManifest(manifest, entries)
     const checked = async (path) => {
       const data = await extract(path)
       if ((await checksum(data)) !== items.get(path)?.sha256)
         throw new Error('La suma de verificación no coincide en ' + path)
       return data
     }
-    const records = await json(await checked('records.json'))
-    validateRecords(records)
+    const records = decodeRecords(await json(await checked('records.json')), manifest.version)
     if (records.files.length + 3 !== entries.size) throw new Error('Cantidad de adjuntos incorrecta.')
     await checked('bitacora.md')
     for (const file of records.files) {

@@ -608,3 +608,28 @@ summary {
     font-size: 16px;
   }
 }
+.standalone-entry {
+  max-width: 900px;
+  margin: 0 auto;
+}
+.standalone-entry > .inline {
+  flex-wrap: wrap;
+}
+.standalone-entry .prose {
+  font-size: 16px;
+}
+.standalone-entry .prose table {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.standalone-entry .prose th,
+.standalone-entry .prose td {
+  font-size: 14px;
+  padding: 9px;
+  vertical-align: top;
+}
+.prose table + h2,
+.prose ul + h2,
+.prose ol + h2 {
+  margin-top: 24px;
+}

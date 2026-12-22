@@ -1,40 +1,107 @@
+import { evidenceExport } from './evidenceLabels'
 import type { Attachment, State, Kind, Verdict, Status } from '../shared'
 
 export const demo = import.meta.env.MODE === 'demo'
-export const language = localStorage.getItem('lab.lang') === 'en' ? 'en' : 'es'
-export const t = (es: string, en: string) => (language === 'en' ? en : es)
-export const locale = t('es-AR', 'en-GB')
+
+export const languages = { es: 'Español', en: 'English', de: 'Deutsch' } as const
+export type Language = keyof typeof languages
+const storedLanguage = localStorage.getItem('lab.lang')
+export let language: Language =
+  storedLanguage === 'de' || storedLanguage === 'en' ? storedLanguage : 'es'
+export const t = (es: string, en: string, de: string) =>
+  language === 'de' ? de : language === 'en' ? en : es
+const locales = { es: 'es-AR', en: 'en-GB', de: 'de-DE' }
+export let locale = locales[language]
+
+// Update the open view in place. A reload would lose drafts and selected files.
+const languageListeners = new Set<() => void>()
+export function subscribeLanguage(listener: () => void) {
+  languageListeners.add(listener)
+  return () => {
+    languageListeners.delete(listener)
+  }
+}
+export function changeLanguage(value: Language) {
+  if (value === language) return
+  language = value
+  locale = locales[value]
+  document.documentElement.lang = value
+  localStorage.setItem('lab.lang', value)
+  languageListeners.forEach((listener) => listener())
+}
 export const statusName: Record<Status, string> = {
-  idea: t('Idea', 'Idea'),
-  active: t('En curso', 'Active'),
-  review: t('En revisión', 'In review'),
-  closed: t('Cerrado', 'Closed'),
+  get idea() {
+    return t('Idea', 'Idea', 'Idee')
+  },
+  get active() {
+    return t('En curso', 'Active', 'Aktiv')
+  },
+  get review() {
+    return t('En revisión', 'In review', 'In Prüfung')
+  },
+  get closed() {
+    return t('Cerrado', 'Closed', 'Abgeschlossen')
+  },
 }
 export const kindName: Record<Kind, string> = {
-  note: t('Nota', 'Note'),
-  hypothesis: t('Hipótesis', 'Hypothesis'),
-  experiment: t('Experimento', 'Experiment'),
-  comment: t('Comentario', 'Comment'),
-  finding: t('Hallazgo', 'Finding'),
+  get note() {
+    return t('Nota', 'Note', 'Notiz')
+  },
+  get hypothesis() {
+    return t('Hipótesis', 'Hypothesis', 'Hypothese')
+  },
+  get experiment() {
+    return t('Experimento', 'Experiment', 'Experiment')
+  },
+  get comment() {
+    return t('Comentario', 'Comment', 'Kommentar')
+  },
+  get finding() {
+    return t('Hallazgo', 'Finding', 'Befund')
+  },
 }
 export const verdictName: Record<Verdict, string> = {
-  observation: t('Observación', 'Observation'),
-  supported: t('Con respaldo', 'Supported'),
-  inconclusive: t('Inconcluso', 'Inconclusive'),
-  unsupported: t('Sin respaldo', 'Unsupported'),
-  withdrawn: t('Retirado', 'Withdrawn'),
+  get observation() {
+    return t('Observación', 'Observation', 'Beobachtung')
+  },
+  get supported() {
+    return t('Con respaldo', 'Supported', 'Gestützt')
+  },
+  get inconclusive() {
+    return t('Inconcluso', 'Inconclusive', 'Nicht eindeutig')
+  },
+  get unsupported() {
+    return t('Sin respaldo', 'Unsupported', 'Nicht gestützt')
+  },
+  get withdrawn() {
+    return t('Retirado', 'Withdrawn', 'Zurückgezogen')
+  },
 }
+const shortDate = (s: string) => (language === 'de' ? s : s.replaceAll('.', ''))
 export const date = (v: string, time = false) =>
-  new Date(v)
-    .toLocaleString(locale, {
+  shortDate(
+    new Date(v).toLocaleString(locale, {
       day: 'numeric',
       month: 'short',
       year: 'numeric',
       ...(time ? { hour: '2-digit', minute: '2-digit' } : {}),
-    })
-    .replaceAll('.', '')
+    }),
+  )
 export const author = (addr: string) =>
-  addr === 'local@localhost' ? t('Usuario local', 'Local user') : addr
+  addr === 'local@localhost'
+    ? t('Usuario local', 'Local user', 'Lokaler Benutzer')
+    : addr === 'import@lab.invalid'
+      ? t('Importación del Lab', 'Lab import', 'Laborimport')
+      : addr
+
+// A single journal entry can contain parallel editions. Keep the complete original for export.
+export function localizedMarkdown(text: string) {
+  if (!text.startsWith('<!-- lang:')) return text
+  const parts = text.split(/^<!-- lang:(es|en|de) -->\r?\n/gm)
+  if (parts.length < 5 || parts[0] !== '') return text
+  for (let i = 1; i < parts.length; i += 2) if (parts[i] === language) return parts[i + 1].trim()
+  return parts[2].trim()
+}
 export const norm = (s: string) =>
   s
     .normalize('NFD')
@@ -42,15 +109,138 @@ export const norm = (s: string) =>
     .toLowerCase()
     .trim()
 export const size = (n: number) =>
-  n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.ceil(n / 1024) + ' KB'
+  n >= 1048576
+    ? (n / 1048576).toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) +
+      ' MB'
+    : Math.ceil(n / 1024) + ' KB'
 export const fileUrl = (id: string) => '/api/files/' + encodeURIComponent(id)
 export const avatar = (s: string) => (s === 'local@localhost' ? 'DL' : s.slice(0, 2).toUpperCase())
 export function relative(v: string) {
   const elapsed = (Date.now() - Date.parse(v)) / 60000
-  if (elapsed < 1) return t('Ahora', 'Now')
-  if (elapsed < 60) return t('Hace ', '') + Math.floor(elapsed) + ' min' + t('', ' ago')
-  if (elapsed < 24 * 60) return t('Hace ', '') + Math.floor(elapsed / 60) + ' h' + t('', ' ago')
-  return new Date(v).toLocaleDateString(locale, { day: 'numeric', month: 'short' }).replaceAll('.', '')
+  if (elapsed < 1) return t('Ahora', 'Now', 'Jetzt')
+  if (elapsed < 24 * 60) {
+    const amount =
+      elapsed < 60
+        ? Math.floor(elapsed) + t(' min', ' min', ' Min.')
+        : Math.floor(elapsed / 60) + t(' h', ' h', ' Std.')
+    return t('Hace ' + amount, amount + ' ago', 'vor ' + amount)
+  }
+  return shortDate(new Date(v).toLocaleDateString(locale, { day: 'numeric', month: 'short' }))
+}
+
+// The Worker returns Spanish messages. Translate them at render time so an open form can switch language.
+const messages: Record<string, [en: string, de: string]> = {
+  'Disponible únicamente en este equipo.': [
+    'Only available on this device.',
+    'Nur auf diesem Gerät verfügbar.',
+  ],
+  'Falta configurar el acceso privado.': [
+    'Private access is not configured yet.',
+    'Der private Zugang ist noch nicht eingerichtet.',
+  ],
+  'Ingresá con Cloudflare Access.': [
+    'Sign in with Cloudflare Access.',
+    'Melde dich über Cloudflare Access an.',
+  ],
+  'Se necesita una cuenta personal.': [
+    'A personal account is required.',
+    'Ein persönliches Konto ist erforderlich.',
+  ],
+  'No se pudo validar tu sesión. Volvé a ingresar.': [
+    'Your session could not be verified. Sign in again.',
+    'Deine Sitzung konnte nicht bestätigt werden. Melde dich erneut an.',
+  ],
+  'Esta cuenta no tiene acceso al laboratorio.': [
+    'This account cannot access the lab.',
+    'Dieses Konto hat keinen Zugriff auf das Labor.',
+  ],
+  'Revisá los campos y su longitud.': [
+    'Check the fields and their length.',
+    'Prüfe die Eingaben und ihre Länge.',
+  ],
+  'Opción no válida.': ['Invalid option.', 'Ungültige Auswahl.'],
+  'Versión no válida.': ['Invalid revision.', 'Ungültige Version.'],
+  'Formato no admitido.': ['Unsupported format.', 'Dieses Format wird nicht unterstützt.'],
+  'El contenido supera el límite de tamaño.': [
+    'Content exceeds the size limit.',
+    'Der Inhalt überschreitet die zulässige Größe.',
+  ],
+  'Solicitud vacía.': ['Empty request.', 'Die Anfrage ist leer.'],
+  'No se pudo leer el contenido.': [
+    'Could not read the content.',
+    'Der Inhalt konnte nicht gelesen werden.',
+  ],
+  'El estudio cambió. Recargá y revisá la nueva versión.': [
+    'This study has changed. Reload it and review the new revision.',
+    'Die Studie hat sich geändert. Lade sie neu und prüfe die neue Version.',
+  ],
+  'Un estudio conjunto necesita dos cuentas habilitadas.': [
+    'A joint study needs two enabled accounts.',
+    'Für eine gemeinsame Studie sind zwei freigeschaltete Konten erforderlich.',
+  ],
+  'La versión cambió o ya la aprobaste. Recargá el estudio.': [
+    'The revision changed or you already approved it. Reload the study.',
+    'Die Version wurde geändert oder du hast sie bereits freigegeben. Lade die Studie neu.',
+  ],
+  'No se encontró el estudio.': ['Study not found.', 'Studie nicht gefunden.'],
+  'El resultado sólo corresponde a hallazgos.': [
+    'Only findings can have an outcome.',
+    'Nur Befunden kann ein Ergebnis zugeordnet werden.',
+  ],
+  'Faltan dos aprobaciones distintas para habilitar esta versión del estudio.': [
+    'This revision requires approval from two different people.',
+    'Für diese Version der Studie ist die Freigabe durch zwei verschiedene Personen erforderlich.',
+  ],
+  'Verificá la versión y si ya se vinculó esa fuente.': [
+    'Check the revision and whether the source is already linked.',
+    'Prüfe die Version und ob die Quelle bereits verknüpft ist.',
+  ],
+  'Revisá los datos de la fuente, el reloj y la huella.': [
+    'Check the source details, time settings and checksum.',
+    'Prüfe die Angaben zur Quelle, die Zeitangaben und die Prüfsumme.',
+  ],
+  'Revisá el criterio y los datos de la prueba de pronóstico.': [
+    'Check the criterion and the data for the forecast test.',
+    'Prüfe das Kriterium und die Daten für den Prognosetest.',
+  ],
+  'Verificá el hallazgo y la última edición de su evaluación.': [
+    'Check the finding and the latest revision of its assessment.',
+    'Prüfe den Befund und die letzte Fassung seiner Bewertung.',
+  ],
+  'Falta el archivo o está vacío.': ['The file is missing or empty.', 'Die Datei fehlt oder ist leer.'],
+  'El archivo supera 20 MiB.': ['The file exceeds 20 MiB.', 'Die Datei ist größer als 20 MiB.'],
+  'Nombre o tipo de archivo no permitido.': [
+    'This file name or type is not allowed.',
+    'Dieser Dateiname oder Dateityp ist nicht zulässig.',
+  ],
+  'El contenido de la imagen no coincide con su extensión.': [
+    'The image format does not match its file extension.',
+    'Das Bildformat stimmt nicht mit der Dateiendung überein.',
+  ],
+  'Revisá la configuración del almacenamiento de adjuntos.': [
+    'Check the attachment storage settings.',
+    'Prüfe die Speichereinstellungen für Anhänge.',
+  ],
+  'Archivo no disponible.': ['File unavailable.', 'Datei nicht verfügbar.'],
+  'Origen no permitido.': [
+    'Origin not allowed.',
+    'Diese Anfrage stammt von einer nicht zugelassenen Website.',
+  ],
+  'Ruta no disponible.': ['Route not available.', 'Der angeforderte Pfad ist nicht verfügbar.'],
+  'No se pudo completar la operación.': [
+    'Could not complete the operation.',
+    'Der Vorgang konnte nicht abgeschlossen werden.',
+  ],
+  'Elegí un archivo.': ['Choose a file.', 'Wähle eine Datei aus.'],
+  'El máximo es 20 MiB.': ['Maximum size is 20 MiB.', 'Die Datei darf höchstens 20 MiB groß sein.'],
+}
+export function errorMessage(message: string) {
+  if (Object.hasOwn(messages, message)) return t(message, ...messages[message])
+  return t(
+    'Error al consultar el laboratorio.',
+    'Unable to reach the lab.',
+    'Das Labor ist nicht erreichbar.',
+  )
 }
 
 export async function request<T>(path: string, method = 'GET', data?: unknown): Promise<T> {
@@ -64,8 +254,7 @@ export async function request<T>(path: string, method = 'GET', data?: unknown): 
     body: form ? data : data ? JSON.stringify(data) : undefined,
   })
   const result = await res.json().catch(() => null)
-  if (!res.ok || !result)
-    throw new Error(result?.error || t('Error al consultar el laboratorio.', 'Unable to reach the lab.'))
+  if (!res.ok || !result) throw new Error(result?.error || 'Error al consultar el laboratorio.')
   return result as T
 }
 export function save(name: string, body: string | Blob, type = 'text/plain') {
@@ -86,44 +275,46 @@ export function markdownExport(s: State, path?: (file: Attachment) => string) {
           links.has(id) ? '](' + links.get(id) + ')' : match,
         )
       : text
-  return s.studies
-    .map((st) => {
-      const entries = s.entries.filter((e) => e.studyId === st.id)
-      const files = s.files.filter((f) => f.studyId === st.id)
-      return [
-        '# ' + st.title,
-        st.topic + ' · ' + statusName[st.status] + ' · v' + st.revision,
-        offline(st.question),
-        ...entries.map(
-          (e) =>
-            '## ' +
-            e.title +
-            '\n\n' +
-            [
-              date(e.createdAt, true),
-              author(e.author),
-              kindName[e.kind],
-              e.verdict && verdictName[e.verdict],
-            ]
-              .filter(Boolean)
-              .join(' · ') +
-            '\n\n' +
-            offline(e.body),
-        ),
-        ...(files.length
-          ? [
-              '## ' + t('Archivos', 'Files'),
-              files
-                .map((f) => {
-                  const name = path
-                    ? '[' + f.name.replace(/[\\[\]]/g, '\\$&') + '](' + path(f) + ')'
-                    : f.name
-                  return '- ' + name + ' (' + size(f.size) + ')'
-                })
-                .join('\n'),
-            ]
-          : []),
-      ].join('\n\n')
-    })
-    .join('\n\n---\n\n')
+  return (
+    s.studies
+      .map((st) => {
+        const entries = s.entries.filter((e) => e.studyId === st.id)
+        const files = s.files.filter((f) => f.studyId === st.id)
+        return [
+          '# ' + st.title,
+          st.topic + ' · ' + statusName[st.status] + ' · v' + st.revision,
+          offline(st.question),
+          ...entries.map(
+            (e) =>
+              '## ' +
+              e.title +
+              '\n\n' +
+              [
+                date(e.createdAt, true),
+                author(e.author),
+                kindName[e.kind],
+                e.verdict && verdictName[e.verdict],
+              ]
+                .filter(Boolean)
+                .join(' · ') +
+              '\n\n' +
+              offline(e.body),
+          ),
+          ...(files.length
+            ? [
+                '## ' + t('Archivos', 'Files', 'Dateien'),
+                files
+                  .map((f) => {
+                    const name = path
+                      ? '[' + f.name.replace(/[\\[\]]/g, '\\$&') + '](' + path(f) + ')'
+                      : f.name
+                    return '- ' + name + ' (' + size(f.size) + ')'
+                  })
+                  .join('\n'),
+              ]
+            : []),
+        ].join('\n\n')
+      })
+      .join('\n\n---\n\n') + evidenceExport(s, t)
+  )
 }

@@ -27,6 +27,10 @@ import {
 } from 'lucide-react'
 import {
   author,
+  language,
+  languages,
+  type Language,
+  changeLanguage,
   date,
   demo,
   fileUrl,
@@ -102,16 +106,38 @@ export function Wave() {
   }, [])
   return <canvas aria-hidden ref={ref} className="wave" />
 }
+export function LanguagePicker() {
+  return (
+    <div className="lang" role="group" aria-label={t('Idioma', 'Language', 'Sprache')}>
+      {(Object.keys(languages) as Language[]).map((code) => (
+        <button
+          key={code}
+          type="button"
+          lang={code}
+          title={languages[code]}
+          aria-label={languages[code]}
+          aria-pressed={language === code}
+          onClick={() => changeLanguage(code)}
+        >
+          {code.toUpperCase()}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 export function Modal({
   title,
   close,
   children,
   wide = false,
+  withLanguage = false,
 }: {
   title: string
   close: () => void
   children: ReactNode
   wide?: boolean
+  withLanguage?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -133,7 +159,13 @@ export function Modal({
     >
       <header>
         <h2>{title}</h2>
-        <button type="button" onClick={close} className="icon" aria-label={t('Cerrar', 'Close')}>
+        {withLanguage && <LanguagePicker />}
+        <button
+          type="button"
+          onClick={close}
+          className="icon"
+          aria-label={t('Cerrar', 'Close', 'Schließen')}
+        >
           <X />
         </button>
       </header>
@@ -181,7 +213,7 @@ export function StatusTag({ study, lab }: { study: Study; lab?: Lab }) {
     return (
       <span className="pill review">
         <i />
-        {t('Falta acuerdo', 'Pending agreement')}
+        {t('Falta acuerdo', 'Pending agreement', 'Freigabe ausstehend')}
       </span>
     )
   return (
@@ -218,7 +250,7 @@ export function Studies({ list, lab, short = false }: { list: Study[]; lab: Lab;
             <StudyIcon study={study} />
             <div className="flexible">
               <b>{study.title}</b>
-              <small>{study.topic || t('Sin tema', 'No topic')}</small>
+              <small>{study.topic || t('Sin tema', 'No topic', 'Ohne Thema')}</small>
             </div>
             <StatusTag study={study} lab={lab} />
             <small className="studydate">{relative(lab.latest.get(study.id) ?? study.updatedAt)}</small>
@@ -227,7 +259,11 @@ export function Studies({ list, lab, short = false }: { list: Study[]; lab: Lab;
           {!short && (
             <button
               className={'icon' + (lab.pinned.includes(study.id) ? ' pinned' : '')}
-              aria-label={lab.pinned.includes(study.id) ? t('Desfijar', 'Unpin') : t('Fijar', 'Pin')}
+              aria-label={
+                lab.pinned.includes(study.id)
+                  ? t('Desfijar', 'Unpin', 'Lösen')
+                  : t('Fijar', 'Pin', 'Anheften')
+              }
               onClick={() => lab.pin(study.id)}
             >
               <Pin size={17} />
@@ -327,7 +363,7 @@ export function Files({ lab, files }: { lab: Lab; files: Attachment[] }) {
               className="icon"
               href={fileUrl(f.id)}
               download={f.name}
-              aria-label={t('Descargar', 'Download')}
+              aria-label={t('Descargar', 'Download', 'Herunterladen')}
             >
               <Download size={18} />
             </a>
@@ -373,16 +409,20 @@ function BackupOption({ files, stamp }: { files: Attachment[]; stamp: string }) 
     <div className="backup">
       <h3 className="inline">
         <FileArchive size={19} />
-        {t('Copia completa · ZIP', 'Full backup · ZIP')}
+        {t('Copia completa · ZIP', 'Full backup · ZIP', 'Vollständige Sicherung · ZIP')}
       </h3>
       <p>
-        {t('Estudios, bitácora, versiones y aprobaciones.', 'Studies, journal, versions and approvals.')}
+        {t(
+          'Estudios, bitácora, versiones, aprobaciones, fuentes y evaluaciones.',
+          'Studies, journal, versions, approvals, sources and assessments.',
+          'Studien, Laborbuch, Versionen, Freigaben, Quellen und Bewertungen.',
+        )}
       </p>
       <small className="inline">
         <Paperclip size={14} />
         {files.length === 1
-          ? t('1 adjunto', '1 attachment')
-          : files.length + t(' adjuntos', ' attachments')}
+          ? t('1 adjunto', '1 attachment', '1 Anhang')
+          : files.length + t(' adjuntos', ' attachments', ' Anhänge')}
         {' · ≈ ' + size(bytes)}
       </small>
       <button
@@ -394,29 +434,38 @@ function BackupOption({ files, stamp }: { files: Attachment[]; stamp: string }) 
         onClick={running ? cancel : download}
       >
         {running ? <X /> : <Download />}
-        {running ? t('Cancelar', 'Cancel') : t('Descargar ZIP', 'Download ZIP')}
+        {running
+          ? t('Cancelar', 'Cancel', 'Abbrechen')
+          : t('Descargar ZIP', 'Download ZIP', 'ZIP herunterladen')}
       </button>
       {running && (
         <progress
-          aria-label={t('Adjuntos incluidos en el ZIP', 'Attachments added to the ZIP')}
+          aria-label={t(
+            'Adjuntos incluidos en el ZIP',
+            'Attachments added to the ZIP',
+            'Zur ZIP-Datei hinzugefügte Anhänge',
+          )}
           value={status.total ? status.done : undefined}
           max={status.total || 1}
         />
       )}
       <span role="status">
-        {running && t('Preparando ZIP…', 'Preparing ZIP…')}
+        {running && t('Preparando ZIP…', 'Preparing ZIP…', 'ZIP-Datei wird vorbereitet…')}
         {running &&
           status.total > 0 &&
           ' ' +
             status.done +
-            t(' de ', ' of ') +
+            t(' de ', ' of ', ' von ') +
             status.total +
-            (status.total === 1 ? t(' adjunto', ' attachment') : t(' adjuntos', ' attachments'))}
-        {status === 'cancelled' && t('Copia cancelada.', 'Backup cancelled.')}
+            (status.total === 1
+              ? t(' adjunto', ' attachment', ' Anhang')
+              : t(' adjuntos', ' attachments', ' Anhänge'))}
+        {status === 'cancelled' && t('Copia cancelada.', 'Backup cancelled.', 'Sicherung abgebrochen.')}
         {status === 'requested' &&
           t(
             'Descarga solicitada. Revisá las descargas del navegador.',
             'Download requested. Check your browser’s downloads.',
+            'Download angefordert. Sieh in den Downloads deines Browsers nach.',
           )}
       </span>
       {status === 'failed' && (
@@ -424,44 +473,50 @@ function BackupOption({ files, stamp }: { files: Attachment[]; stamp: string }) 
           {t(
             'No se pudo completar el ZIP. Verificá que tengas conexión y que tu sesión siga activa. Volvé a intentarlo.',
             'Could not complete the ZIP. Check that you’re online and signed in, then try again.',
+            'Die ZIP-Datei konnte nicht erstellt werden. Prüfe, ob du online und angemeldet bist, und versuche es erneut.',
           )}
         </div>
       )}
     </div>
   )
 }
+export function EntryArticle({ lab, entry: e, close }: { lab: Lab; entry: Entry; close?: () => void }) {
+  const st = lab.data.studies.find((s) => s.id === e.studyId)
+  return (
+    <article className={close ? 'pad' : 'box pad standalone-entry'}>
+      <div className="inline">
+        <EntryIcon entry={e} />
+        <a href={'#/study/' + e.studyId} onClick={close}>
+          {st?.title}
+        </a>
+        <VerdictTag entry={e} />
+      </div>
+      <h2 className="posttitle">{e.title}</h2>
+      <small>
+        {author(e.author)} · {date(e.createdAt, true)}
+        {e.revision && t(' · Estudio v', ' · Study v', ' · Studie v') + e.revision}
+      </small>
+      <Markdown value={e.body} />
+    </article>
+  )
+}
 export function ViewPanel({ lab, panel, close }: { lab: Lab; panel: Panel; close: () => void }) {
   const d = lab.data
   if (panel.mode === 'read') {
     const e = panel.entry
-    const st = d.studies.find((s) => s.id === e.studyId)
     return (
-      <Modal title={kindName[e.kind]} wide close={close}>
-        <article className="pad">
-          <div className="inline">
-            <EntryIcon entry={e} />
-            <a href={'#/study/' + e.studyId} onClick={close}>
-              {st?.title}
-            </a>
-            <VerdictTag entry={e} />
-          </div>
-          <h2 className="posttitle">{e.title}</h2>
-          <small>
-            {author(e.author)} · {date(e.createdAt, true)}
-            {e.revision && ' · v' + e.revision}
-          </small>
-          <Markdown value={e.body} />
-        </article>
+      <Modal title={kindName[e.kind]} wide withLanguage close={close}>
+        <EntryArticle lab={lab} entry={e} close={close} />
         <footer>
           <button
             className="secondary"
             onClick={() => save(e.title + '.md', '# ' + e.title + '\n\n' + e.body)}
           >
             <FileDown />
-            {t('Descargar', 'Download')}
+            {t('Descargar', 'Download', 'Herunterladen')}
           </button>
           <button className="primary" onClick={() => lab.go('/study/' + e.studyId)}>
-            {t('Ver estudio', 'Open study')}
+            {t('Ver estudio', 'Open study', 'Studie öffnen')}
             <ArrowRight />
           </button>
         </footer>
@@ -471,7 +526,11 @@ export function ViewPanel({ lab, panel, close }: { lab: Lab; panel: Panel; close
   if (panel.mode === 'history') {
     const st = panel.study
     return (
-      <Modal title={t('Historial de versiones', 'Version history')} close={close} wide>
+      <Modal
+        title={t('Historial de versiones', 'Version history', 'Versionsverlauf')}
+        close={close}
+        wide
+      >
         <section className="pad revisions">
           {[st, ...d.history.filter((h) => h.id === st.id).sort((a, b) => b.revision - a.revision)].map(
             (s) => (
@@ -509,7 +568,7 @@ export function ViewPanel({ lab, panel, close }: { lab: Lab; panel: Panel; close
         <footer>
           <a className="primary" href={fileUrl(f.id)} download={f.name}>
             <Download />
-            {t('Descargar', 'Download')}
+            {t('Descargar', 'Download', 'Herunterladen')}
           </a>
         </footer>
       </Modal>
@@ -517,29 +576,32 @@ export function ViewPanel({ lab, panel, close }: { lab: Lab; panel: Panel; close
   }
   if (panel.mode === 'settings') {
     return (
-      <Modal title={t('Espacio de trabajo', 'Workspace')} close={close}>
+      <Modal title={t('Espacio de trabajo', 'Workspace', 'Arbeitsbereich')} close={close}>
         <div className="pad info">
           <h3>
             {demo
-              ? t('Laboratorio de ejemplo', 'Demo lab')
+              ? t('Laboratorio de ejemplo', 'Demo lab', 'Demo-Labor')
               : d.local
-                ? t('Laboratorio local', 'Local lab')
-                : t('Laboratorio privado', 'Private lab')}
+                ? t('Laboratorio local', 'Local lab', 'Lokales Labor')
+                : t('Laboratorio privado', 'Private lab', 'Privates Labor')}
           </h3>
           <p>
             {demo
               ? t(
                   'Los estudios de esta demo son ficticios. Los cambios se guardan en un espacio local separado.',
                   'These studies are fictional. Changes are kept in separate local storage.',
+                  'Die Studien in dieser Demo sind fiktiv. Änderungen werden separat auf diesem Gerät gespeichert.',
                 )
               : d.local
                 ? t(
                     'Los datos quedan en este equipo. No se sincronizan con GitHub. Cualquier persona con acceso a esta sesión local puede leerlos.',
                     'Data stays on this device, separate from GitHub. Anyone with access to this local session can read it.',
+                    'Die Daten bleiben auf diesem Gerät und sind von GitHub getrennt. Wer Zugriff auf diese lokale Sitzung hat, kann sie lesen.',
                   )
                 : t(
                     'Las personas con acceso a este espacio pueden ver los estudios, las entradas y los archivos que agregues.',
                     'Everyone with access to this workspace can read the studies, entries and files you add.',
+                    'Alle mit Zugriff auf diesen Arbeitsbereich können deine Studien, Einträge und Dateien lesen.',
                   )}
           </p>
           <small>{author(d.user)} · DOFT Lab 0.1</small>
@@ -547,9 +609,10 @@ export function ViewPanel({ lab, panel, close }: { lab: Lab; panel: Panel; close
             {t(
               'Los estudios guardan cada versión. La bitácora conserva el registro original. Para corregirlo, agregá una nueva entrada.',
               'Studies keep every revision. To correct a journal entry, add a new one. The original is preserved.',
+              'Alle Versionen einer Studie bleiben erhalten. Für Korrekturen im Laborbuch legst du einen neuen Eintrag an. Das Original bleibt erhalten.',
             )}
           </p>
-          {!d.local && <a href="/cdn-cgi/access/logout">{t('Cerrar sesión', 'Sign out')}</a>}
+          {!d.local && <a href="/cdn-cgi/access/logout">{t('Cerrar sesión', 'Sign out', 'Abmelden')}</a>}
         </div>
       </Modal>
     )
@@ -557,16 +620,17 @@ export function ViewPanel({ lab, panel, close }: { lab: Lab; panel: Panel; close
   if (panel.mode === 'export') {
     const stamp = 'doft-lab-' + new Date().toISOString().slice(0, 10)
     return (
-      <Modal title={t('Exportar registros', 'Export records')} close={close}>
+      <Modal title={t('Exportar registros', 'Export records', 'Daten exportieren')} close={close}>
         <div className="pad info">
           <p id="export-privacy">
             {t(
               'Las descargas contienen información privada y se guardan sin cifrar.',
               'Downloads contain private information and are not encrypted.',
+              'Die Downloads enthalten private Informationen und sind unverschlüsselt.',
             )}
           </p>
           <BackupOption files={d.files} stamp={stamp} />
-          <h3>{t('Sin adjuntos', 'Without attachments')}</h3>
+          <h3>{t('Sin adjuntos', 'Without attachments', 'Ohne Anhänge')}</h3>
           <button
             className="option"
             onClick={() => save(stamp + '.json', JSON.stringify(d, null, 2), 'application/json')}
@@ -575,7 +639,11 @@ export function ViewPanel({ lab, panel, close }: { lab: Lab; panel: Panel; close
             <div>
               <b>JSON</b>
               <small>
-                {t('Registros, versiones y aprobaciones', 'Records, versions and approvals')}
+                {t(
+                  'Registros, versiones y aprobaciones',
+                  'Records, versions and approvals',
+                  'Datensätze, Versionen und Freigaben',
+                )}
               </small>
             </div>
           </button>
@@ -583,7 +651,13 @@ export function ViewPanel({ lab, panel, close }: { lab: Lab; panel: Panel; close
             <FileText />
             <div>
               <b>Markdown</b>
-              <small>{t('Estudios actuales y bitácora', 'Current studies and journal')}</small>
+              <small>
+                {t(
+                  'Estudios, bitácora, fuentes e informe UMF',
+                  'Studies, journal, sources and UMF report',
+                  'Studien, Laborbuch, Quellen und UMF-Bericht',
+                )}
+              </small>
             </div>
           </button>
         </div>
@@ -599,14 +673,18 @@ export function SearchPanel({ lab, close }: { lab: Lab; close: () => void }) {
   const entries = lab.data.entries.filter((e) => match(e.title + ' ' + e.body)).slice(0, 20)
   const files = lab.data.files.filter((f) => match(f.name)).slice(0, 20)
   return (
-    <Modal title={t('Buscar en el laboratorio', 'Search the lab')} close={close}>
+    <Modal title={t('Buscar en el laboratorio', 'Search the lab', 'Labor durchsuchen')} close={close}>
       <div className="pad searchresults">
         <input
           type="search"
           data-start
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder={t('Estudios, entradas, archivos…', 'Studies, entries, files…')}
+          placeholder={t(
+            'Estudios, entradas, archivos…',
+            'Studies, entries, files…',
+            'Studien, Einträge, Dateien…',
+          )}
         />
         {[
           ...studies.map((s) => (
@@ -630,7 +708,7 @@ export function SearchPanel({ lab, close }: { lab: Lab; close: () => void }) {
           )),
         ]}
         {!studies.length && !entries.length && !files.length && (
-          <Empty>{t('Sin resultados', 'No results')}</Empty>
+          <Empty>{t('Sin resultados', 'No results', 'Keine Treffer')}</Empty>
         )}
       </div>
     </Modal>

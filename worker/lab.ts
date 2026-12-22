@@ -1,3 +1,13 @@
+import {
+  assessmentFields,
+  outcomes,
+  sourceFields,
+  validAssessment,
+  validSource,
+  type Assessment,
+  type Source,
+  type SourceLink,
+} from '../evidence.ts'
 import { validImageHeader, kinds, statuses, verdicts } from '../shared.ts'
 import type { Approval, Attachment, Entry, State, Study } from '../shared.ts'
 
@@ -23,7 +33,10 @@ export function failure(status: number, error: string) {
   return Response.json({ error }, { status, headers })
 }
 
-function json(value: Study | State | Approval | Attachment | Entry, status = 200) {
+function json(
+  value: Source | SourceLink | Assessment | Study | State | Approval | Attachment | Entry,
+  status = 200,
+) {
   return Response.json(value, { status, headers })
 }
 
@@ -91,16 +104,36 @@ async function state(env: LabEnv, user: string, local: boolean, collaboration: b
     env.DB.prepare('SELECT * FROM files ORDER BY createdAt DESC, id'),
     env.DB.prepare('SELECT * FROM history ORDER BY updatedAt DESC, id, revision DESC'),
     env.DB.prepare('SELECT * FROM approvals ORDER BY createdAt DESC, author'),
+    env.DB.prepare('SELECT * FROM sources ORDER BY createdAt DESC, id'),
+    env.DB.prepare('SELECT * FROM sourceLinks ORDER BY createdAt DESC, sourceId'),
+    env.DB.prepare('SELECT * FROM assessments ORDER BY createdAt DESC, edition DESC, id'),
   ])
-  // A single D1 transaction keeps all five lists on the same revision.
-  const [studies, entries, files, history, approvals] = result.map((row) => row.results) as unknown as [
+  // A single D1 transaction keeps all lists on the same revision.
+  const [studies, entries, files, history, approvals, sources, sourceLinks, assessments] = result.map(
+    (row) => row.results,
+  ) as unknown as [
     Study[],
     Entry[],
     Attachment[],
     Study[],
     Approval[],
+    Source[],
+    SourceLink[],
+    Assessment[],
   ]
-  return json({ user, local, collaboration, studies, entries, files, history, approvals })
+  return json({
+    user,
+    local,
+    collaboration,
+    studies,
+    entries,
+    files,
+    history,
+    approvals,
+    sources,
+    sourceLinks,
+    assessments,
+  })
 }
 
 const conflict = () => failure(409, 'El estudio cambió. Recargá y revisá la nueva versión.')
@@ -220,6 +253,91 @@ async function addEntry(request: Request, db: D1Database, user: string) {
   return json(saved, 201)
 }
 
+function fields<T extends Record<string, number>>(data: Record<string, unknown>, limits: T) {
+  return Object.fromEntries(
+    Object.entries(limits).map(([key, limit]) => [key, text(data[key] ?? '', limit, true)]),
+  ) as Record<keyof T, string>
+}
+
+async function saveEvidence(request: Request, db: D1Database, user: string, path: string) {
+  const data = await readBody(request)
+  const createdAt = new Date().toISOString()
+  if (path === '/api/source-links') {
+    const saved = await db
+      .prepare(
+        `INSERT INTO sourceLinks (sourceId,studyId,revision,author,createdAt)
+       SELECT f.id,s.id,s.revision,?,? FROM sources f,studies s
+       WHERE f.id=? AND s.id=? AND s.revision=?
+       ON CONFLICT(sourceId,studyId,revision) DO NOTHING RETURNING *`,
+      )
+      .bind(user, createdAt, text(data.sourceId, 64), text(data.studyId, 64), revision(data.revision))
+      .first<SourceLink>()
+    return saved ? json(saved, 201) : failure(409, 'Verificá la versión y si ya se vinculó esa fuente.')
+  }
+  const id = crypto.randomUUID()
+  if (path === '/api/sources') {
+    const v = fields(data, sourceFields)
+    if (!validSource(v)) return failure(400, 'Revisá los datos de la fuente, el reloj y la huella.')
+    const row: Source = { id, ...v, author: user, createdAt }
+    await db
+      .prepare(
+        `INSERT INTO sources (id,name,sourceVersion,locator,sha256,method,nominal,tick,step,stride,tolerance,unit,author,createdAt)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      )
+      .bind(
+        id,
+        v.name,
+        v.sourceVersion,
+        v.locator,
+        v.sha256,
+        v.method,
+        v.nominal,
+        v.tick,
+        v.step,
+        v.stride,
+        v.tolerance,
+        v.unit,
+        user,
+        createdAt,
+      )
+      .run()
+    return json(row, 201)
+  }
+  const v = { ...fields(data, assessmentFields), result: option(data.result, outcomes) }
+  if (!validAssessment(v))
+    return failure(400, 'Revisá el criterio y los datos de la prueba de pronóstico.')
+  const edition = revision(data.edition)
+  const saved = await db
+    .prepare(
+      `INSERT INTO assessments (id,entryId,edition,umfVersion,claim,origin,horizon,metric,baseline,holdout,reason,result,author,createdAt)
+    SELECT ?,e.id,?,?,?,?,?,?,?,?,?,?,?,? FROM entries e WHERE e.id=? AND e.kind='finding'
+    AND ?=(SELECT COALESCE(MAX(a.edition),0)+1 FROM assessments a WHERE a.entryId=e.id AND a.umfVersion=?)
+    RETURNING *`,
+    )
+    .bind(
+      id,
+      edition,
+      v.umfVersion,
+      v.claim,
+      v.origin,
+      v.horizon,
+      v.metric,
+      v.baseline,
+      v.holdout,
+      v.reason,
+      v.result,
+      user,
+      createdAt,
+      text(data.entryId, 64),
+      edition,
+      v.umfVersion,
+    )
+    .first<Assessment>()
+  return saved
+    ? json(saved, 201)
+    : failure(409, 'Verificá el hallazgo y la última edición de su evaluación.')
+}
+
 const imageTypes: Record<string, string> = {
   png: 'image/png',
   jpg: 'image/jpeg',
@@ -323,6 +441,8 @@ export async function serve(
     if (method === 'POST' && path === '/api/studies')
       return await saveStudy(request, env.DB, user, undefined, collaboration)
     if (method === 'POST' && path === '/api/entries') return await addEntry(request, env.DB, user)
+    if (method === 'POST' && ['/api/sources', '/api/source-links', '/api/assessments'].includes(path))
+      return await saveEvidence(request, env.DB, user, path)
     if (method === 'POST' && path === '/api/files') return await upload(request, env, user)
     const study = path.match(/^\/api\/studies\/([\w-]+)(\/approvals)?$/)
     if (study && method === 'PUT' && !study[2]) return await saveStudy(request, env.DB, user, study[1])

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
-import { validateRecords } from '../archive-state.ts'
+import { archiveColumns, validateRecords } from '../archive-state.ts'
 
 function snapshot() {
   const createdAt = '2024-02-29T11:00:00.000Z'
@@ -29,13 +29,55 @@ function snapshot() {
     ],
     approvals: [approval, { ...approval, author: 'b@example.org' }],
     files: [{ studyId, author, createdAt, id: 'f', name: 'Medición.PDF', size: 20 * 1024 * 1024 }],
+    sources: [
+      {
+        id: 's',
+        name: 'Medición',
+        sourceVersion: '1',
+        locator: 'serie.csv',
+        sha256: 'a'.repeat(64),
+        method: 'Muestreo periódico',
+        nominal: '1.00',
+        tick: '99',
+        step: '0.01000',
+        stride: '4',
+        tolerance: '0.01',
+        unit: 'u.t.',
+        author,
+        createdAt,
+      },
+    ],
+    sourceLinks: [{ ...approval, sourceId: 's' }],
+    assessments: [
+      {
+        id: 'a',
+        entryId: 'e',
+        edition: 1,
+        umfVersion: 'demo:A',
+        claim: 'Orden',
+        origin: 'Primera muestra',
+        horizon: 'Cinco pasos',
+        metric: 'Aciertos',
+        baseline: 'Media',
+        holdout: 'Serie B',
+        reason: 'Sin diferencia',
+        result: 'inconclusive',
+        author,
+        createdAt,
+      },
+    ],
   }
 }
 
 test('acepta la demo migrada con fechas sin milisegundos y entradas sin versión', () => {
   const db = new DatabaseSync(':memory:')
   try {
-    for (const file of ['migrations/0001_lab.sql', 'tools/demo.sql', 'migrations/0002_joint.sql']) {
+    for (const file of [
+      'migrations/0001_lab.sql',
+      'tools/demo.sql',
+      'migrations/0002_joint.sql',
+      'migrations/0003_evidence.sql',
+    ]) {
       db.exec(readFileSync(new URL('../' + file, import.meta.url), 'utf8'))
     }
     const data = Object.fromEntries(
@@ -54,10 +96,10 @@ test('acepta el historial aprobado sin modificar datos y permite nombres de arch
   const original = structuredClone(data)
   validateRecords(data)
   assert.deepEqual(data, original)
-  validateRecords({ studies: [], history: [], entries: [], approvals: [], files: [] })
+  validateRecords(Object.fromEntries(Object.keys(data).map((key) => [key, []])))
 })
 
-test('exige sólo las cinco listas y los campos de la base, sin exponer datos en errores', () => {
+test('exige sólo las ocho listas y los campos de la base, sin exponer datos en errores', () => {
   for (const value of [null, [], {}, { ...snapshot(), files: {} }, { ...snapshot(), user: 'privado' }]) {
     assert.throws(() => validateRecords(value), Error)
   }
@@ -99,6 +141,11 @@ test('valida tipos, longitudes, fechas de calendario y metadatos de archivos', (
       ],
     ],
     ['files', 'size', [0, 1.5, 20 * 1024 * 1024 + 1, '1']],
+    ['sources', 'name', [1, 'a'.repeat(161)]],
+    ['sources', 'step', [0.01, null]],
+    ['sourceLinks', 'revision', [0, -1, '1', null]],
+    ['assessments', 'edition', [0, -1, 1.5, '1']],
+    ['assessments', 'result', ['observation', 'withdrawn', null]],
   ]) {
     for (const invalid of badValues) {
       const data = snapshot()
@@ -113,8 +160,13 @@ test('rechaza claves duplicadas y referencias huérfanas en todas las listas', (
     const data = snapshot()
     data[key].push({ ...data[key][0] })
     assert.throws(() => validateRecords(data), /duplicad|misma cuenta/)
-    if (key === 'studies') continue
+    if (key === 'studies' || key === 'sources') continue
     data[key].pop()
+    if (key === 'assessments') {
+      data[key][0].entryId = 'otra'
+      assert.throws(() => validateRecords(data), /hallazgo/)
+      continue
+    }
     data[key][0][key === 'history' ? 'id' : 'studyId'] = 'otra'
     assert.throws(() => validateRecords(data), /estudio|versión/)
   }
@@ -129,6 +181,8 @@ test('exige historial continuo, estable y referencias a versiones existentes', (
     ['entries', { revision: 3 }],
     ['entries', { revision: null }],
     ['approvals', { revision: 3 }],
+    ['sourceLinks', { sourceId: 'otra' }],
+    ['sourceLinks', { revision: 3 }],
   ]) {
     const data = snapshot()
     Object.assign(data[list][0], patch)
@@ -138,6 +192,7 @@ test('exige historial continuo, estable y referencias a versiones existentes', (
 
 test('exige resultado sólo para hallazgos y dos cuentas distintas en la misma versión conjunta', () => {
   const data = snapshot()
+  data.assessments = []
   const entry = data.entries[0]
   entry.verdict = null
   assert.throws(() => validateRecords(data), /hallazgo/)
@@ -158,4 +213,79 @@ test('exige resultado sólo para hallazgos y dos cuentas distintas en la misma v
   entry.kind = 'note'
   entry.verdict = null
   validateRecords(data)
+})
+
+test('acepta referencias históricas y actuales y exige relojes completos o en blanco', () => {
+  const data = snapshot()
+  data.sourceLinks.push({ ...data.sourceLinks[0], revision: 2 })
+  validateRecords(data)
+  const source = data.sources[0]
+  source.tick = ''
+  assert.throws(() => validateRecords(data), /fuente/)
+  Object.assign(source, { nominal: '', step: '', tolerance: '', stride: '', unit: '' })
+  validateRecords(data)
+  source.sha256 = 'invalid'
+  assert.throws(() => validateRecords(data), /fuente/)
+})
+
+test('sólo evalúa hallazgos y exige el protocolo salvo para pruebas no realizadas', () => {
+  const data = snapshot()
+  const a = data.assessments[0]
+  a.holdout = ''
+  assert.throws(() => validateRecords(data), /evaluación/)
+  a.result = 'untested'
+  validateRecords(data)
+  Object.assign(data.entries[0], { kind: 'note', verdict: null })
+  assert.throws(() => validateRecords(data), /hallazgo/)
+})
+
+test('cada hallazgo y versión UMF lleva ediciones consecutivas desde uno en cualquier orden', () => {
+  const data = snapshot()
+  const a = data.assessments[0]
+  data.entries.push({ ...data.entries[0], id: 'e2' })
+  data.assessments.unshift(
+    { ...a, edition: 2, id: 'a2' },
+    { ...a, umfVersion: 'demo:B', id: 'b1' },
+    { ...a, entryId: 'e2', id: 'c1' },
+  )
+  validateRecords(data)
+  for (const edition of [1, 3, Number.MAX_SAFE_INTEGER]) {
+    data.assessments[0].edition = edition
+    assert.throws(() => validateRecords(data), /ediciones/)
+  }
+  data.assessments[0].edition = 2
+  data.assessments[1].edition = 2
+  assert.throws(() => validateRecords(data), /ediciones/)
+})
+
+test('las columnas de restauración reproducen las ocho listas en SQLite con claves foráneas', () => {
+  const db = new DatabaseSync(':memory:')
+  try {
+    db.exec('PRAGMA foreign_keys = ON')
+    for (const file of ['0001_lab.sql', '0002_joint.sql', '0003_evidence.sql']) {
+      db.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'))
+    }
+    const records = snapshot()
+    const restored = {}
+    for (const [table, keys] of Object.entries(archiveColumns)) {
+      const statement = db.prepare(
+        'INSERT INTO ' +
+          table +
+          ' (' +
+          keys.join(',') +
+          ') VALUES (' +
+          keys.map(() => '?').join(',') +
+          ')',
+      )
+      for (const row of records[table]) statement.run(...keys.map((k) => row[k]))
+      restored[table] = db
+        .prepare('SELECT * FROM ' + table)
+        .all()
+        .map((row) => ({ ...row }))
+    }
+    assert.deepEqual(restored, records)
+    validateRecords(restored)
+  } finally {
+    db.close()
+  }
 })

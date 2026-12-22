@@ -1,6 +1,9 @@
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useState, useRef, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
+  Database,
+  ClipboardList,
+  ListTodo,
   LayoutGrid,
   Folders,
   NotebookText,
@@ -9,7 +12,6 @@ import {
   HardDriveDownload,
   Settings2,
   ChevronRight,
-  Globe2,
   Search,
   PanelLeft,
   X,
@@ -21,25 +23,40 @@ import {
   RefreshCw,
 } from 'lucide-react'
 import type { State } from '../shared'
-import { type Lab, type Panel, ViewPanel, SearchPanel, Empty } from './components'
+import {
+  type Lab,
+  type Panel,
+  EntryArticle,
+  ViewPanel,
+  SearchPanel,
+  Empty,
+  LanguagePicker,
+} from './components'
+import { EvidencePage } from './Evidence'
 import { Editor } from './Form'
-import { Overview, Collection, Details, type Page, labels } from './pages'
-import { t, language, author, avatar, request, demo } from './data'
+import { Overview, Collection, Details, PendingIdeas, ideaHistory, type Page, labels } from './pages'
+import { t, language, subscribeLanguage, errorMessage, author, avatar, request, demo } from './data'
 import '@fontsource-variable/inter'
 import '@fontsource/ibm-plex-mono/latin-500.css'
 import './base.css'
 import './layout.css'
+import './language.css'
+import './pending.css'
 
 document.documentElement.lang = language
 const menu = {
   home: LayoutGrid,
   studies: Folders,
+  pending: ListTodo,
   journal: NotebookText,
   findings: Lightbulb,
+  sources: Database,
+  umf: ClipboardList,
   files: Files,
 }
 const storeKey = 'lab.pins.' + import.meta.env.MODE
 function App() {
+  useSyncExternalStore(subscribeLanguage, () => language)
   const [data, setData] = useState<State>()
   const [panel, setPanel] = useState<Panel>()
   const [route, setRoute] = useState(window.location.hash)
@@ -93,17 +110,19 @@ function App() {
         <img width={44} src="/mark.svg" alt="DOFT Lab" />
         {error ? (
           <>
-            <p>{error}</p>
+            <p>{errorMessage(error)}</p>
+            <LanguagePicker />
             <button className="secondary" onClick={() => window.location.reload()}>
-              {t('Reintentar', 'Retry')}
+              {t('Reintentar', 'Retry', 'Erneut versuchen')}
             </button>
           </>
         ) : (
-          t('Abriendo el laboratorio…', 'Opening the lab…')
+          t('Abriendo el laboratorio…', 'Opening the lab…', 'Labor wird geöffnet…')
         )}
       </div>
     )
   const [section, id, tab] = route.replace(/^#\/?/, '').split('/')
+  const reading = section === 'journal' && id ? data.entries.find((e) => e.id === id) : undefined
   const detail = section === 'study'
   const current: Page = detail ? 'studies' : Object.hasOwn(menu, section) ? (section as Page) : 'home'
   const study = data.studies.find((s) => s.id === id)
@@ -118,8 +137,12 @@ function App() {
     localStorage.setItem(storeKey, JSON.stringify(next))
     notify(
       pinned.includes(id)
-        ? t('Estudio desfijado', 'Study unpinned')
-        : t('Estudio fijado en la portada', 'Study pinned to overview'),
+        ? t('Estudio desfijado', 'Study unpinned', 'Studie nicht mehr angeheftet')
+        : t(
+            'Estudio fijado en la portada',
+            'Study pinned to overview',
+            'Studie auf der Übersicht angeheftet',
+          ),
     )
   }
   const close = () => setPanel(undefined)
@@ -135,16 +158,20 @@ function App() {
   const lab = { data, studies, latest, pin, pinned, go, show, notify } satisfies Lab
   const pins = pinned.map((id) => studies.find((s) => s.id === id)).filter((s) => !!s)
   const mode = demo
-    ? t('Demo local', 'Local demo')
+    ? t('Demo local', 'Local demo', 'Lokale Demo')
     : data.local
       ? import.meta.env.MODE === 'restored'
-        ? t('Copia local', 'Local copy')
-        : t('Local', 'Local')
-      : t('Privado', 'Private')
+        ? t('Copia local', 'Local copy', 'Lokale Kopie')
+        : t('Local', 'Local', 'Lokal')
+      : t('Privado', 'Private', 'Privat')
+  const ideas = ideaHistory(lab)
   const counts = {
+    pending: ideas.pendingCount,
     home: 0,
     studies: studies.length,
     journal: data.entries.length,
+    sources: data.sources.length,
+    umf: new Set(data.assessments.map((a) => a.entryId)).size,
     files: data.files.length,
     findings: data.entries.filter((e) => e.kind === 'finding').length,
   }
@@ -153,7 +180,7 @@ function App() {
       {mobile && (
         <button
           className="scrim"
-          aria-label={t('Cerrar menú', 'Close menu')}
+          aria-label={t('Cerrar menú', 'Close menu', 'Menü schließen')}
           onClick={() => openMenu(false)}
         />
       )}
@@ -165,7 +192,7 @@ function App() {
           </a>
           <button
             className="icon mobileonly"
-            aria-label={t('Cerrar', 'Close')}
+            aria-label={t('Cerrar', 'Close', 'Schließen')}
             onClick={() => openMenu(false)}
           >
             <X />
@@ -193,7 +220,7 @@ function App() {
             <nav className="pins">
               <div className="eyebrow">
                 <Pin size={13} />
-                {t('Fijados', 'Pinned')}
+                {t('Fijados', 'Pinned', 'Angeheftet')}
               </div>
               {pins.map((s) => (
                 <a key={s.id} href={'#/study/' + s.id} onClick={() => openMenu(false)}>
@@ -207,11 +234,11 @@ function App() {
         <div className="railbottom">
           <button onClick={() => show({ mode: 'export' })}>
             <HardDriveDownload />
-            {t('Exportar', 'Export')}
+            {t('Exportar', 'Export', 'Exportieren')}
           </button>
           <button onClick={() => show({ mode: 'settings' })}>
             <Settings2 />
-            {t('Espacio de trabajo', 'Workspace')}
+            {t('Espacio de trabajo', 'Workspace', 'Arbeitsbereich')}
           </button>
           <button className="identity" onClick={() => show({ mode: 'settings' })}>
             <span className="avatar">{avatar(data.user)}</span>
@@ -227,42 +254,42 @@ function App() {
         <header className="topbar">
           <button
             className="icon desktop"
-            aria-label={t('Alternar menú', 'Toggle sidebar')}
+            aria-label={t('Alternar menú', 'Toggle sidebar', 'Seitenleiste ein- oder ausblenden')}
             onClick={() => collapse(!collapsed)}
           >
             <PanelLeft />
           </button>
           <button
             className="icon mobileonly"
-            aria-label={t('Menú', 'Menu')}
+            aria-label={t('Menú', 'Menu', 'Menü')}
             onClick={() => openMenu(true)}
           >
             <Menu />
           </button>
           <div className="breadcrumb">
-            <a href="#/home">{t('Laboratorio', 'Lab')}</a>
+            <a href="#/home">{t('Laboratorio', 'Lab', 'Labor')}</a>
             <ChevronRight size={14} />
             <b>{labels[current]}</b>
           </div>
           <button
             className="search"
             onClick={() => show({ mode: 'search' })}
-            aria-label={t('Buscar', 'Search')}
+            aria-label={t('Buscar', 'Search', 'Suchen')}
           >
             <Search size={16} />
-            <span>{t('Buscar en el laboratorio…', 'Search the lab…')}</span>
+            <span>{t('Buscar en el laboratorio…', 'Search the lab…', 'Labor durchsuchen…')}</span>
             <kbd>⌘ K</kbd>
           </button>
           <button
             className="icon refresh"
-            title={t('Actualizar', 'Refresh')}
+            title={t('Actualizar', 'Refresh', 'Aktualisieren')}
             onClick={async () => {
               setRefresh(true)
               try {
                 await reload()
-                notify(t('Datos actualizados', 'Up to date'))
+                notify(t('Datos actualizados', 'Up to date', 'Auf dem neuesten Stand'))
               } catch {
-                notify(t('No se pudo actualizar', 'Unable to refresh'))
+                notify(t('No se pudo actualizar', 'Unable to refresh', 'Aktualisierung fehlgeschlagen'))
               } finally {
                 setRefresh(false)
               }
@@ -270,33 +297,40 @@ function App() {
           >
             <RefreshCw className={refresh ? 'spin' : ''} size={16} />
           </button>
+          <LanguagePicker />
           <button
-            className="lang"
-            title={t('Cambiar a inglés', 'Switch to Spanish')}
-            onClick={() => {
-              localStorage.setItem('lab.lang', t('en', 'es'))
-              window.location.reload()
-            }}
+            className="badge"
+            title={mode}
+            aria-label={mode}
+            onClick={() => show({ mode: 'settings' })}
           >
-            <Globe2 size={16} />
-            {language.toUpperCase()}
-          </button>
-          <button className="badge" onClick={() => show({ mode: 'settings' })}>
             {data.local ? <Monitor size={15} /> : <Lock size={15} />}
             {mode}
           </button>
         </header>
         <main>
-          {detail ? (
+          {reading ? (
+            <EntryArticle lab={lab} entry={reading} />
+          ) : detail ? (
             study ? (
-              <Details key={study.id} lab={lab} study={study} tab={tab} />
+              <Details ideas={ideas} key={study.id} lab={lab} study={study} tab={tab} />
             ) : (
               <Empty action={labels.studies} onAction={() => go('/studies')}>
-                {t('No se encontró ese estudio.', 'Study not found.')}
+                {t('No se encontró ese estudio.', 'Study not found.', 'Studie nicht gefunden.')}
               </Empty>
             )
           ) : current === 'home' ? (
             <Overview lab={lab} />
+          ) : current === 'pending' ? (
+            <PendingIdeas lab={lab} ideas={ideas} done={id === 'done'} />
+          ) : current === 'sources' || current === 'umf' ? (
+            <EvidencePage
+              key={current + '/' + (id || '')}
+              lab={lab}
+              reload={reload}
+              page={current}
+              studyId={study?.id}
+            />
           ) : (
             <Collection lab={lab} key={current} page={current} />
           )}
@@ -306,7 +340,14 @@ function App() {
         (panel.mode === 'search' ? (
           <SearchPanel close={close} lab={lab} />
         ) : ['study', 'entry', 'upload', 'approve'].includes(panel.mode) ? (
-          <Editor key={panel.mode} lab={lab} close={close} panel={panel} reload={reload} />
+          <Editor
+            newIdea={current === 'pending' && panel.mode === 'study' && !panel.study}
+            key={panel.mode}
+            lab={lab}
+            close={close}
+            panel={panel}
+            reload={reload}
+          />
         ) : (
           <ViewPanel lab={lab} panel={panel} close={close} />
         ))}

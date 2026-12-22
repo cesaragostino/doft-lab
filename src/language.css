@@ -1,0 +1,49 @@
+.lang[role='group'] {
+  padding: 2px;
+  gap: 1px;
+  background: var(--muted);
+  border: 1px solid var(--edge);
+}
+.lang button {
+  min-width: 30px;
+  height: 100%;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 5px;
+  text-align: center;
+}
+.lang button:hover {
+  background: var(--paper);
+}
+.lang button[aria-pressed='true'] {
+  background: var(--light);
+  color: #055e58;
+}
+dialog header .lang {
+  margin-left: auto;
+}
+dialog footer {
+  flex-wrap: wrap;
+}
+@media (max-width: 420px) {
+  .topbar .badge {
+    font-size: 0;
+    gap: 0;
+    min-width: 30px;
+  }
+  dialog header {
+    gap: 6px;
+    padding-inline: 12px;
+  }
+  .heading .actions {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 360px) {
+  .tabs nav {
+    gap: 8px;
+  }
+  dialog header h2 {
+    font-size: 15px;
+  }
+}
