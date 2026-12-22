@@ -13,7 +13,7 @@ export default function Text({ value }: { value: string }) {
         rehypePlugins={[[rehypeKatex, { trust: false, maxExpand: 500, maxSize: 12 }]]}
         components={{
           a: ({ children, href }) =>
-            href && /^#\/(?:journal|sources|umf|study)\/[\w-]+$/.test(href) ? (
+            href && /^#\/(?:journal|sources|umf|study|repo)\/[\w-]+$/.test(href) ? (
               <a href={href}>{children}</a>
             ) : href && /^(https?:\/\/|\/api\/files\/[\w-]+$)/.test(href) ? (
               <a href={href} target="_blank" rel="noopener noreferrer">

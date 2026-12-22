@@ -1,6 +1,13 @@
 // Use only the disposable local instance started with npm run dev:smoke.
 import { chromium } from 'playwright-core'
-import { ZipReader, Uint8ArrayReader, TextWriter } from '@zip.js/zip.js'
+import {
+  ZipWriter,
+  Uint8ArrayWriter,
+  TextReader,
+  ZipReader,
+  Uint8ArrayReader,
+  TextWriter,
+} from '@zip.js/zip.js'
 import assert from 'node:assert/strict'
 import { mkdir, readFile } from 'node:fs/promises'
 
@@ -301,6 +308,39 @@ try {
   await click('.idea-filters a[href="#/pending/done"]')
   await page.getByRole('heading', { name: 'Ideas realizadas' }).waitFor()
   await idea.locator('.idea-work').filter({ hasText: 'Experimento' }).waitFor()
+  const archive = new ZipWriter(new Uint8ArrayWriter())
+  const code = '# test\nprint(10)\n'
+  await archive.add('src/cálculo.py', new TextReader(code))
+  await archive.add('docs/a.html', new TextReader('<script>document.title = "unsafe"</script>'))
+  await archive.add('datos/test.csv', new TextReader('t,r\n1,0.00000\n2,9.15000'))
+  await page.goto(detail + '/files')
+  await button('Adjuntar archivo')
+  await page.setInputFiles('input[type=file]', {
+    name: 'fuentes.zip',
+    mimeType: 'application/zip',
+    buffer: Buffer.from(await archive.close()),
+  })
+  await submit()
+  await page.locator('.repo-file-link').filter({ hasText: 'fuentes.zip' }).first().click()
+  await page.locator('.csv tbody').getByText('9.15000').waitFor()
+  await page.fill('.csv input', '0.00000')
+  assert.equal(await page.locator('.csv tbody tr').count(), 1)
+  await page.locator('.repo-groups a').filter({ hasText: 'Código' }).click()
+  await page.locator('.repo-source pre').getByText('print(10)').waitFor()
+  await page.reload()
+  await page.locator('.repo-source pre').getByText('print(10)').waitFor()
+  assert.equal(await file('.repo-preview .secondary'), code)
+  await page.fill('.repo-index input', 'a.html')
+  await page.locator('.repo-files a').filter({ hasText: 'a.html' }).click()
+  await page
+    .locator('.repo-source pre')
+    .getByText(/<script>/)
+    .waitFor()
+  assert.notEqual(await page.title(), 'unsafe')
+  await page.setViewportSize({ width: 360, height: 760 })
+  assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
+  await page.setViewportSize({ width: 1280, height: 900 })
+  console.log('OK · repositorio, ZIP, CSV exacto, código, enlace, descarga y HTML inerte')
   const after = await (await page.request.get('http://127.0.0.1:8791/api/state')).json()
   const ideaId = after.studies.find((s) => s.title === ideaTitle).id
   assert.ok(!after.approvals.some((a) => a.studyId === ideaId))

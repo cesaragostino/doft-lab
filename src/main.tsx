@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useSyncExternalStore } from 'react'
+import { Suspense, lazy, useEffect, useState, useRef, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Database,
@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Search,
   PanelLeft,
+  FolderGit2,
   X,
   Monitor,
   Lock,
@@ -44,6 +45,7 @@ import './language.css'
 import './pending.css'
 
 document.documentElement.lang = language
+const Repository = lazy(() => import('./Repository'))
 const menu = {
   home: LayoutGrid,
   studies: Folders,
@@ -52,6 +54,7 @@ const menu = {
   findings: Lightbulb,
   sources: Database,
   umf: ClipboardList,
+  repo: FolderGit2,
   files: Files,
 }
 const storeKey = 'lab.pins.' + import.meta.env.MODE
@@ -121,7 +124,7 @@ function App() {
         )}
       </div>
     )
-  const [section, id, tab] = route.replace(/^#\/?/, '').split('/')
+  const [section, id, tab, item] = route.replace(/^#\/?/, '').split('/')
   const reading = section === 'journal' && id ? data.entries.find((e) => e.id === id) : undefined
   const detail = section === 'study'
   const current: Page = detail ? 'studies' : Object.hasOwn(menu, section) ? (section as Page) : 'home'
@@ -172,6 +175,7 @@ function App() {
     journal: data.entries.length,
     sources: data.sources.length,
     umf: new Set(data.assessments.map((a) => a.entryId)).size,
+    repo: new Set(data.files.map((f) => f.studyId)).size,
     files: data.files.length,
     findings: data.entries.filter((e) => e.kind === 'finding').length,
   }
@@ -321,6 +325,16 @@ function App() {
             )
           ) : current === 'home' ? (
             <Overview lab={lab} />
+          ) : current === 'repo' ? (
+            <Suspense
+              fallback={
+                <small>
+                  {t('Abriendo repositorio…', 'Opening repository…', 'Repository wird geöffnet…')}
+                </small>
+              }
+            >
+              <Repository lab={lab} studyId={id} source={tab} item={item} />
+            </Suspense>
           ) : current === 'pending' ? (
             <PendingIdeas lab={lab} ideas={ideas} done={id === 'done'} />
           ) : current === 'sources' || current === 'umf' ? (

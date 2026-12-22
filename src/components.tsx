@@ -15,6 +15,7 @@ import {
   ArrowRight,
   ChevronRight,
   Paperclip,
+  FolderGit2,
   FileText,
   Download,
   Image,
@@ -351,7 +352,14 @@ export function Files({ lab, files }: { lab: Lab; files: Attachment[] }) {
               </span>
             )}
             <div className="flexible">
-              <b>{f.name}</b>
+              <b>
+                <a
+                  className="repo-file-link"
+                  href={'#/repo/' + f.studyId + '/' + (/\.zip$/i.test(f.name) ? f.id : '-/' + f.id)}
+                >
+                  {f.name}
+                </a>
+              </b>
               <small>
                 <a href={'#/study/' + f.studyId}>
                   {lab.data.studies.find((s) => s.id === f.studyId)?.title}
@@ -490,6 +498,12 @@ export function EntryArticle({ lab, entry: e, close }: { lab: Lab; entry: Entry;
           {st?.title}
         </a>
         <VerdictTag entry={e} />
+        {lab.data.files.some((f) => f.studyId === e.studyId) && (
+          <a className="link" href={'#/repo/' + e.studyId} onClick={close}>
+            <FolderGit2 size={16} />
+            {t('Repositorio', 'Repository', 'Repository')}
+          </a>
+        )}
       </div>
       <h2 className="posttitle">{e.title}</h2>
       <small>

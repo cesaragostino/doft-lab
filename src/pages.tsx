@@ -62,6 +62,9 @@ export const labels = {
   get umf() {
     return t('Informe UMF', 'UMF report', 'UMF-Bericht')
   },
+  get repo() {
+    return t('Repositorio', 'Repository', 'Repository')
+  },
   get files() {
     return t('Archivos', 'Files', 'Dateien')
   },
@@ -518,7 +521,7 @@ export function Details({
 }) {
   const idea = ideas.origins.has(st.id)
   const work = ideas.work.get(st.id)
-  const showApproval = !!st.joint || (!idea && !work)
+  const showApproval = !!st.joint || (!idea && !work && st.status !== 'closed')
   const pinned = lab.pinned.includes(st.id)
   const approvals = signatures(lab, st)
   const approved = approvals.some((a) => a.author === lab.data.user)
@@ -569,6 +572,11 @@ export function Details({
         </div>
         <Markdown value={st.question} />
         <div className="inline es-links">
+          {totals.files > 0 && (
+            <a className="link" href={'#/repo/' + st.id}>
+              {labels.repo} <ArrowUpRight size={15} />
+            </a>
+          )}
           <a className="link" href={'#/sources/' + st.id}>
             {labels.sources} <ArrowUpRight size={15} />
           </a>
