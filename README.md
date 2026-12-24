@@ -28,6 +28,8 @@ Los servicios locales escuchan en `127.0.0.1`. Cualquier persona o programa con 
 
 ## Cómo se trabaja
 
+- **Mapa.** En Vista general, desplegá un estudio para leer la pregunta y abrir sus entradas, archivos y fuentes. Elegí el tiempo nominal para comparar mediciones y seguí el enlace de una fuente para ver su registro exacto. Al volver con el navegador se conserva la selección durante la sesión. Usá **Recientes** para revisar lo último que cambió.
+- **En desarrollo.** Abrí una idea pendiente y elegí **Iniciar desarrollo**. La fecha de inicio se puede corregir. El contador muestra días de calendario transcurridos desde ese inicio. Volver a **En espera** borra la fecha y permite iniciar otro período. Varias ideas pueden avanzar a la vez. Cambiar el foco o la prioridad conserva las fechas.
 - **Estudios.** Escribí la pregunta, la intuición y, cuando lo tengas, el criterio para evaluar la idea. Cada edición genera otra versión. Podés revisar las anteriores y sus aprobaciones en Historial.
 - **Pendientes.** Abrí una idea para dejar una pregunta en la lista. Podés buscar por título, tema, texto y motivo de prioridad. El primer experimento o hallazgo registrado desde que surgió la idea la pasa a Realizadas y queda enlazado. Las notas, hipótesis, firmas y cambios de estado conservan la idea pendiente. Este seguimiento es independiente del resultado científico y de la revisión editorial.
 - **Acuerdo.** El laboratorio local crea estudios individuales. Con una sola cuenta habilitada, los estudios de la nube también son individuales. Cuando haya dos o más cuentas autorizadas, podés elegir el tipo al crear cada estudio. Si es conjunto, dos cuentas distintas deben aprobar la misma versión para registrar experimentos o hallazgos. Mientras tanto se puede discutir con notas, hipótesis y comentarios. Una edición, incluso un cambio de estado, requiere renovar el acuerdo. Las aprobaciones registran la identidad y la fecha. El acuerdo de la aplicación se refiere al protocolo del estudio. La revisión editorial de una ficha y sus adjuntos se hace antes de la carga.
@@ -46,7 +48,7 @@ Los servicios locales escuchan en `127.0.0.1`. Cualquier persona o programa con 
 
 1. En **Pendientes → Ordenar prioridades**, elegí **Priorizar** junto a las ideas que querés ordenar. Usá las flechas para indicar cuál conviene abordar primero. Las demás siguen en **Sin priorizar**. **Quitar prioridad** devuelve una idea a ese grupo sin borrarla.
 2. En **Agregar motivo**, explicá por qué conviene trabajar en esa idea ahora o qué paso permite dar después. Por ejemplo, «Calibrar el sensor primero nos permite comparar las dos series». El motivo es opcional y admite hasta 1.000 caracteres, incluidos los marcadores de idioma.
-3. Si ya están trabajando en una idea, marcá **Foco**. Queda primera y aparece en **Vista general** con su motivo. Puede haber un solo foco o ninguno. Cuando la idea pasa a **Realizadas**, el equipo elige el próximo foco.
+3. Para destacar la prioridad principal, marcá **Foco**. Queda primera y aparece en **Vista general** con su motivo. Puede haber un solo foco o ninguno. Cuando la idea pasa a **Realizadas**, el equipo elige el próximo foco.
 4. Elegí **Guardar orden** para compartir la lista con el equipo. Si alguien guardó cambios mientras editabas, recargá y revisá el orden antes de volver a guardarlo.
 
 Cambiar el orden, el foco o los motivos conserva las versiones y las aprobaciones de los estudios. Priorizar una idea no implica aprobarla ni registrar resultados.
@@ -61,7 +63,9 @@ Elegí **Exportar → Descargar ZIP** y esperá a que el navegador termine la de
 
 Podés descomprimir una segunda copia y abrir `bitacora.md` con un lector de Markdown. Mantené la carpeta `attachments/` a su lado para que funcionen los enlaces a los adjuntos. El Markdown muestra las prioridades vigentes con los títulos originales y los motivos en el idioma elegido cuando están disponibles.
 
-`records.json` conserva los estudios, versiones anteriores, entradas, aprobaciones, nombres originales de los archivos, fuentes, vínculos y evaluaciones de pronóstico. También incluye la última lista de prioridades guardada con su orden, foco, motivos en todos los idiomas disponibles, revisión, autor y fecha. `manifest.json` enumera los tamaños y las sumas SHA-256. Las descargas individuales de JSON y Markdown siguen disponibles para consultar los registros sin adjuntos.
+`records.json` conserva los estudios, versiones anteriores, entradas, aprobaciones, nombres originales de los archivos, fuentes, vínculos y evaluaciones de pronóstico. También incluye la última lista de prioridades guardada con su orden, foco, motivos en todos los idiomas disponibles, revisión, autor y fecha. Para cada idea con seguimiento de desarrollo, guarda la fecha de inicio o un valor nulo si volvió a espera, junto con la revisión, el autor y la fecha del último cambio.
+
+`manifest.json` enumera los tamaños y las sumas SHA-256. Las descargas individuales de JSON y Markdown siguen disponibles para consultar los registros sin adjuntos.
 
 ### Cómo recuperar una copia en este equipo
 
@@ -79,19 +83,20 @@ Abrí la [copia local](http://127.0.0.1:8788). Revisá una entrada, su historial
 - `restore` repite las comprobaciones, crea un espacio separado y compara lo que recuperó con el ZIP. Rechaza nombres ya usados. Si omitís el nombre, genera uno e indica cómo abrirlo.
 - `restored` abre el espacio recuperado en este equipo. Los cambios se conservan por separado del laboratorio habitual y de la nube. Los autores y las aprobaciones se mantienen como historial. Las nuevas acciones pertenecen a la cuenta local, que por sí sola no puede aprobar dos veces una versión conjunta.
 
-Podés verificar y restaurar los tres formatos ZIP de DOFT Lab. Los respaldos nuevos usan la versión 3.
+Podés verificar y restaurar los cuatro formatos ZIP de DOFT Lab. Los respaldos nuevos usan la versión 4. Al recuperar las versiones 1 a 3, la lista de desarrollo queda vacía. El Lab conserva las prioridades que hubiera y deja las fechas de inicio sin asignar.
 
 | Formato | Qué recuperás |
 | --- | --- |
 | 1 | Estudios, historial, entradas, aprobaciones y archivos. Las listas de fuentes, vínculos, evaluaciones y prioridades quedan vacías. |
 | 2 | Todo lo anterior más las fuentes, los vínculos y las evaluaciones. Las ideas pendientes quedan sin priorizar. |
 | 3 | Todo lo de la versión 2 más la última lista compartida de prioridades, con el foco y los motivos guardados. |
+| 4 | Todo lo de la versión 3 más el último registro de desarrollo de cada idea, incluidas las que volvieron a espera. |
 
 Cada adjunto admite hasta 20 MiB, cada documento JSON de registros o Markdown hasta 128 MiB y el índice hasta 16 MiB. La descarga depende de la memoria disponible en el navegador. Si falla la lectura de un adjunto, reintentá la exportación completa después de verificar la sesión y el archivo. Para una copia adicional del espacio local, detené el servicio y respaldá su carpeta de datos junto con la versión del código.
 
 ## Colaboración privada
 
-Seguí la [guía de despliegue y verificación](docs/cloudflare.md). Si actualizás una instalación previa, guardá primero una copia completa. Antes de activar esta versión del Worker, aplicá en D1 las migraciones pendientes en orden hasta [`0004_agenda.sql`](migrations/0004_agenda.sql) inclusive. Esta migración crea la tabla `agenda` y deja las ideas sin priorizar hasta que el equipo guarde un orden. Los espacios locales, la demo y las copias restauradas aplican las migraciones al iniciarse.
+Seguí la [guía de despliegue y verificación](docs/cloudflare.md). Si actualizás una instalación previa, guardá primero una copia completa. Antes de activar esta versión del Worker, aplicá en D1 las migraciones pendientes en orden hasta [`0005_development.sql`](migrations/0005_development.sql) inclusive. Esta migración crea la tabla `development` vacía. Conserva el orden compartido de `agenda` y deja las fechas de inicio sin asignar. Los espacios locales, la demo y las copias restauradas aplican las migraciones al iniciarse.
 
 **Todos los miembros de una instancia pueden leer todos sus estudios y adjuntos y editar sus protocolos**, incluidos los individuales. Usá una instancia independiente con base y almacenamiento propios para cada grupo con acceso diferente. El laboratorio personal queda separado. Los adjuntos del piloto usan [Workers KV](https://developers.cloudflare.com/kv/platform/pricing/), con 1 GB incluido por cuenta en Workers Free. El límite por adjunto de la aplicación se mantiene en 20 MiB. El repositorio público no despliega la aplicación automáticamente.
 

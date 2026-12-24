@@ -1,3 +1,4 @@
+import { elapsedDays } from './studyTree'
 import { ideaHistory } from './priorityOrder'
 import { evidenceExport } from './evidenceLabels'
 import type { Attachment, State, Kind, Verdict, Status } from '../shared'
@@ -13,6 +14,24 @@ export const t = (es: string, en: string, de: string) =>
   language === 'de' ? de : language === 'en' ? en : es
 const locales = { es: 'es-AR', en: 'en-GB', de: 'de-DE' }
 export let locale = locales[language]
+
+export const inProgress = () => t('En desarrollo', 'In progress', 'In Arbeit')
+export const waiting = () => t('En espera', 'Waiting', 'Wartend')
+export const dayLabel = (day: string) =>
+  new Intl.DateTimeFormat(locale, {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(day))
+export function duration(start: string, today: string) {
+  const n = elapsedDays(start, today)
+  return !n
+    ? t('Desde hoy', 'Today', 'Seit heute')
+    : n === 1
+      ? t('1 día', '1 day', '1 Tag')
+      : t(n + ' días', n + ' days', n + ' Tage')
+}
 
 // Update the open view in place. A reload would lose drafts and selected files.
 const languageListeners = new Set<() => void>()
@@ -141,6 +160,14 @@ export function relative(v: string) {
 
 // The Worker returns Spanish messages. Translate them at render time so an open form can switch language.
 const messages: Record<string, [en: string, de: string]> = {
+  'Revisá la idea y la fecha de inicio.': [
+    'Check the idea and start date.',
+    'Prüfe die Idee und das Startdatum.',
+  ],
+  'La idea o su seguimiento cambió. Recargá y revisá el estado.': [
+    'This idea or its tracking changed. Refresh and check its status.',
+    'Idee oder Bearbeitungsstand haben sich geändert. Lade die Ansicht neu.',
+  ],
   'La lista de pendientes cambió. Recargá y revisá el orden.': [
     'The list has changed. Refresh and review the order.',
     'Die Liste wurde geändert. Aktualisiere die Ansicht und prüfe die Reihenfolge.',
@@ -294,7 +321,9 @@ export function markdownExport(s: State, path?: (file: Attachment) => string) {
           links.has(id) ? '](' + links.get(id) + ')' : match,
         )
       : text
-  const order = ideaHistory(s).plan
+  const ideas = ideaHistory(s)
+  const order = ideas.plan
+  const starts = new Map(s.development?.map((r) => [r.studyId, r.startedOn]))
   const plan = order?.length
     ? '# ' +
       t('Prioridades', 'Priorities', 'Prioritäten') +
@@ -325,6 +354,9 @@ export function markdownExport(s: State, path?: (file: Attachment) => string) {
         return [
           '# ' + st.title,
           st.topic + ' · ' + statusName[st.status] + ' · v' + st.revision,
+          ...(starts.get(st.id) && st.status === 'idea' && !ideas.work.has(st.id)
+            ? [t('En desarrollo desde', 'In progress since', 'In Arbeit seit') + ' ' + starts.get(st.id)]
+            : []),
           offline(st.question),
           ...entries.map(
             (e) =>

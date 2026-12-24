@@ -4,7 +4,7 @@ import { validateRecords, type RecordsSnapshot } from './archive-state.ts'
 import { validImageHeader, type Attachment } from './shared.ts'
 
 export const format = 'doft-lab'
-export const version = 3
+export const version = 4
 export const manifestLimit = 16 * 1024 ** 2
 export const documentLimit = 128 * 1024 ** 2
 export const fileLimit = 20 * 1024 ** 2

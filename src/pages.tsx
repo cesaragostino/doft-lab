@@ -26,6 +26,8 @@ import {
   statusName,
   t,
   verdictName,
+  duration,
+  inProgress,
 } from './data'
 import {
   type Lab,
@@ -43,6 +45,8 @@ import {
 
 import { FocusCard, PlanEditor, focusName, orderName, unranked } from './Priorities'
 import { ideaHistory } from './priorityOrder'
+import { StudyBrowser, type BrowserState } from './StudyBrowser'
+import { DevelopmentControl } from './Development'
 export const labels = {
   get home() {
     return t('Vista general', 'Overview', 'Übersicht')
@@ -110,7 +114,7 @@ function Create({ page, lab, st }: { lab: Lab; page: Page; st?: Study }) {
     </button>
   )
 }
-export function Overview({ lab, ideas }: { lab: Lab; ideas: Ideas }) {
+export function Overview({ lab, ideas, browser }: { lab: Lab; ideas: Ideas; browser: BrowserState }) {
   const { data, studies, pinned } = lab
   const first = ideas.plan?.[0]
   const focus = first?.focus ? studies.find((s) => s.id === first.studyId) : undefined
@@ -201,17 +205,10 @@ export function Overview({ lab, ideas }: { lab: Lab; ideas: Ideas }) {
               )}
             </div>
           </div>
-          <section className="box">
-            <div className="boxhead">
-              <h2>{t('Estudios recientes', 'Recent studies', 'Letzte Studien')}</h2>
-              <a href="#/studies" className="link">
-                {t('Ver todos', 'View all', 'Alle anzeigen')}
-                <ArrowRight />
-              </a>
-            </div>
-            {featured ? (
-              <Studies list={studies.slice(0, 5)} lab={lab} short />
-            ) : (
+          {featured ? (
+            <StudyBrowser lab={lab} browser={browser} />
+          ) : (
+            <section className="box">
               <Empty>
                 {t(
                   'Acá vas a encontrar las preguntas que estás investigando.',
@@ -219,8 +216,8 @@ export function Overview({ lab, ideas }: { lab: Lab; ideas: Ideas }) {
                   'Hier erscheinen deine Forschungsfragen.',
                 )}
               </Empty>
-            )}
-          </section>
+            </section>
+          )}
         </div>
         <aside className="minor">
           {!showFocus && <FocusCard lab={lab} items={ideas.plan ?? []} />}
@@ -337,7 +334,7 @@ export function PendingIdeas({
         ).includes(search)
       )
         return []
-      return [{ study, origin, entry, priority }]
+      return [{ study, origin, entry, priority, started: lab.progress.get(study.id)?.started }]
     })
     .sort((a, b) => (a.priority?.rank ?? Infinity) - (b.priority?.rank ?? Infinity))
   const searchHint = t(
@@ -378,9 +375,9 @@ export function PendingIdeas({
               'Jede Idee verweist auf das erste im Labor dokumentierte Experiment oder den ersten Befund.',
             )
           : t(
-              'El foco indica en qué trabajamos ahora. El orden expresa prioridades y se decide aparte de las aprobaciones. Las ideas pasan a Realizadas con el primer experimento o hallazgo registrado en el Lab.',
-              'Focus shows what we are working on now. Priorities are independent of approvals. The first experiment or finding recorded in the lab moves an idea to Completed.',
-              'Der Schwerpunkt zeigt, woran wir gerade arbeiten. Prioritäten und Freigaben sind unabhängig. Das erste im Labor dokumentierte Experiment oder der erste Befund verschiebt die Idee zu „Umgesetzt“.',
+              'El foco marca la prioridad principal. Para contar los días, abrí una idea y elegí «Iniciar desarrollo». El seguimiento es independiente de las aprobaciones. Las ideas pasan a Realizadas con el primer experimento o hallazgo registrado en el Lab.',
+              'Focus marks the top priority. To track days, open an idea and select “Start work”. Tracking is independent of approvals. The first experiment or finding recorded in the lab moves an idea to Completed.',
+              'Der Schwerpunkt hat höchste Priorität. Um die Tage zu zählen, öffne eine Idee und wähle „Arbeit beginnen“. Die Zeiterfassung ist unabhängig von Freigaben. Das erste im Labor dokumentierte Experiment oder der erste Befund verschiebt die Idee zu „Umgesetzt“.',
             )}
       </p>
       {!done && !ideas.plan && (
@@ -425,7 +422,7 @@ export function PendingIdeas({
                 : t('No hay ideas pendientes.', 'No pending ideas.', 'Keine offenen Ideen.')}
           </Empty>
         )}
-        {matches.map(({ study, origin, entry, priority }, index) => (
+        {matches.map(({ study, origin, entry, priority, started }, index) => (
           <div key={study.id}>
             {!done && (index === 0 || (!priority && matches[index - 1].priority)) && (
               <h2 className="queue-heading">
@@ -447,6 +444,11 @@ export function PendingIdeas({
                 <div className="idea-text">
                   {priority?.focus && <strong className="focus-caption">{focusName()}</strong>}
                   <b>{lab.label('title', study.title)}</b>
+                  {started && !done && (
+                    <span className="dev-line">
+                      {inProgress()} · {duration(started, lab.today)}
+                    </span>
+                  )}
                   {priority?.reason && (
                     <span className="priority-reason">{localizedMarkdown(priority.reason)}</span>
                   )}
@@ -484,7 +486,10 @@ export function Collection({ lab, page, st }: { lab: Lab; page: Page; st?: Study
   const files = baseFiles.filter((f) => match(f.name + ' ' + names.get(f.studyId)))
   const list = studies.filter(
     (s) =>
-      (!option || s.status === option) &&
+      (!option ||
+        (option === 'developing'
+          ? lab.progress.get(s.id)?.phase === 'developing'
+          : s.status === option)) &&
       match(lab.terms('title', s.title) + ' ' + lab.terms('topic', s.topic) + ' ' + s.question),
   )
   const entries = baseEntries.filter(
@@ -535,23 +540,28 @@ export function Collection({ lab, page, st }: { lab: Lab; page: Page; st?: Study
                     ? t('Todos los tipos', 'All types', 'Alle Arten')
                     : t('Todos los resultados', 'All outcomes', 'Alle Ergebnisse')}
               </option>
-              {page === 'studies'
-                ? statuses.map((s) => (
+              {page === 'studies' ? (
+                <>
+                  <option value="developing">{inProgress()}</option>
+                  {statuses.map((s) => (
                     <option value={s} key={s}>
                       {statusName[s]}
                     </option>
-                  ))
-                : page === 'journal'
-                  ? kinds.map((k) => (
-                      <option value={k} key={k}>
-                        {kindName[k]}
-                      </option>
-                    ))
-                  : verdicts.map((v) => (
-                      <option key={v} value={v}>
-                        {verdictName[v]}
-                      </option>
-                    ))}
+                  ))}
+                </>
+              ) : page === 'journal' ? (
+                kinds.map((k) => (
+                  <option value={k} key={k}>
+                    {kindName[k]}
+                  </option>
+                ))
+              ) : (
+                verdicts.map((v) => (
+                  <option key={v} value={v}>
+                    {verdictName[v]}
+                  </option>
+                ))
+              )}
             </select>
           )}
         </div>
@@ -584,12 +594,14 @@ export function Collection({ lab, page, st }: { lab: Lab; page: Page; st?: Study
 }
 
 export function Details({
+  reload,
   lab,
   study: st,
   tab,
   ideas,
 }: {
   lab: Lab
+  reload: () => Promise<void>
   study: Study
   tab: string
   ideas: Ideas
@@ -646,6 +658,9 @@ export function Details({
             v{st.revision} · {date(st.updatedAt, true)} · {author(st.author)}
           </small>
         </div>
+        {idea && !work && st.status === 'idea' && (
+          <DevelopmentControl lab={lab} study={st} reload={reload} />
+        )}
         <Markdown value={st.question} />
         <div className="inline es-links">
           {totals.files > 0 && (

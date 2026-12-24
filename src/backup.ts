@@ -12,10 +12,31 @@ export async function createBackup(
   if (!res.ok || !res.headers.get('Content-Type')?.startsWith('application/json'))
     throw new Error('No se pudo leer el laboratorio.')
   const state: State = await res.json()
-  const { studies, history, entries, approvals, files, sources, sourceLinks, assessments, agenda } =
-    state
+  const {
+    studies,
+    history,
+    entries,
+    approvals,
+    files,
+    sources,
+    sourceLinks,
+    assessments,
+    agenda,
+    development,
+  } = state
   return writeBackup(
-    { studies, history, entries, approvals, files, sources, sourceLinks, assessments, agenda },
+    {
+      studies,
+      history,
+      entries,
+      approvals,
+      files,
+      sources,
+      sourceLinks,
+      assessments,
+      agenda,
+      development,
+    },
     markdownExport(state, attachmentPath),
     async (file) => {
       const response = await fetch(fileUrl(file.id), options)

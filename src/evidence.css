@@ -9,6 +9,15 @@
 .ev {
   grid-template-columns: minmax(0, 1fr);
 }
+.ev-source-missing {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: clamp(16px, 3vw, 25px);
+}
+.ev-source-missing p {
+  color: #465765;
+}
 .ev .heading {
   margin: 0;
   flex-wrap: wrap;

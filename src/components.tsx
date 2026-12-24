@@ -45,8 +45,11 @@ import {
   statusName,
   t,
   verdictName,
+  duration,
+  inProgress,
 } from './data'
 import type { RecordLabels } from '../record-labels'
+import type { StudyProgress } from './studyTree'
 import type { Attachment, Entry, State, Study } from '../shared'
 
 const Reader = lazy(() => import('./Markdown'))
@@ -186,6 +189,8 @@ export type Panel =
   | { mode: 'search' | 'export' | 'settings' }
 export type Lab = RecordLabels & {
   data: State
+  today: string
+  progress: Map<string, StudyProgress>
   studies: Study[]
   latest: Map<string, string>
   show: (p: Panel) => void
@@ -212,6 +217,14 @@ export function pending(lab: Lab, study: Study) {
   return !!study.joint && signatures(lab, study).length < 2
 }
 export function StatusTag({ study, lab }: { study: Study; lab?: Lab }) {
+  const started = lab?.progress.get(study.id)?.started
+  if (lab && started && study.status === 'idea')
+    return (
+      <span className="pill active dev-pill">
+        <i />
+        {inProgress()} · {duration(started, lab.today)}
+      </span>
+    )
   if (lab && study.status === 'active' && pending(lab, study))
     return (
       <span className="pill review">

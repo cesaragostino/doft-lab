@@ -7,6 +7,7 @@ import { exportJWK, generateKeyPair, SignJWT } from 'jose'
 import worker from '../worker/index.ts'
 import local from '../worker/local.ts'
 import { serve } from '../worker/lab.ts'
+import { isCalendarDay, maxCalendarDay } from '../development.ts'
 import { clock, clockFields } from '../evidence.ts'
 
 const origin = 'http://localhost:8787'
@@ -24,6 +25,7 @@ function fixtures(t) {
   db.exec(readFileSync(new URL('../migrations/0002_joint.sql', import.meta.url), 'utf8'))
   db.exec(readFileSync(new URL('../migrations/0003_evidence.sql', import.meta.url), 'utf8'))
   db.exec(readFileSync(new URL('../migrations/0004_agenda.sql', import.meta.url), 'utf8'))
+  db.exec(readFileSync(new URL('../migrations/0005_development.sql', import.meta.url), 'utf8'))
   const DB = {
     prepare(sql) {
       const stmt = db.prepare(sql)
@@ -670,4 +672,138 @@ test('priorities track pending ideas across revisions and reject completed ideas
   assert.equal((await save([item], 2)).status, 200)
   insert.bind('same', other.id, other.updatedAt).run()
   assert.equal((await save([item], 3)).status, 409)
+})
+
+test('development tracks multiple pending ideas independently of focus, study revisions and approvals', async (t) => {
+  const { api, state, env, request } = fixtures(t)
+  const url = '/api/development'
+  const owner = 'one@example.org'
+  const other = 'two@example.org'
+  const save = (body, user = owner) => serve(request(url, 'PUT', body), env, user, false, true)
+  const { id: a } = await (
+    await serve(request('/api/studies', 'POST', { ...study, joint: true }), env, owner, false, true)
+  ).json()
+  const { id: b } = await (await api('/api/studies', 'POST', study)).json()
+  assert.equal((await api('/api/studies/' + a + '/approvals', 'POST', { revision: 1 })).status, 201)
+  const items = [{ studyId: a, focus: true, reason: 'A synthetic focus' }]
+  assert.equal((await api('/api/agenda', 'PUT', { revision: 0, items })).status, 200)
+  const before = await state()
+  assert.deepEqual(before.development, [])
+  const start = { studyId: a, startedOn: '2024-02-29', revision: 0 }
+  assert.equal((await worker.fetch(request(url, 'PUT', start), env)).status, 401)
+  assert.equal((await api(url, 'PUT', start, { Origin: 'https://other.example.org' })).status, 403)
+  assert.deepEqual(await state(), before)
+  const response = await save({ ...start, author: other, createdAt: '2000-01-01T00:00:00Z' })
+  assert.equal(response.status, 200)
+  assert.match(response.headers.get('Cache-Control'), /private, no-store/)
+  const rowA = await response.json()
+  assert.deepEqual(rowA, { ...start, revision: 1, author: owner, createdAt: rowA.createdAt })
+  assert.ok(Number.isFinite(Date.parse(rowA.createdAt)))
+  assert.notEqual(rowA.createdAt, '2000-01-01T00:00:00Z')
+  const rowB = await (await save({ ...start, studyId: b }, other)).json()
+  assert.deepEqual(rowB, { ...start, studyId: b, revision: 1, author: other, createdAt: rowB.createdAt })
+  const rows = (a, b) => [a, b].sort((x, y) => x.studyId.localeCompare(y.studyId))
+  assert.deepEqual(await state(), { ...before, development: rows(rowA, rowB) })
+  const edits = ['2024-02-28', '2024-03-01']
+  const attempts = await Promise.all(
+    edits.map((startedOn, i) => save({ ...start, revision: 1, startedOn }, i ? other : owner)),
+  )
+  assert.deepEqual(attempts.map((r) => r.status).sort(), [200, 409])
+  const winner = attempts.findIndex((r) => r.status === 200)
+  const saved = await attempts[winner].json()
+  assert.equal(saved.author, winner ? other : owner)
+  assert.equal(saved.startedOn, edits[winner])
+  assert.equal(saved.revision, 2)
+  const cleared = await (await save({ studyId: a, revision: 2, startedOn: null }, other)).json()
+  assert.deepEqual(cleared, {
+    studyId: a,
+    revision: 3,
+    startedOn: null,
+    author: other,
+    createdAt: cleared.createdAt,
+  })
+  assert.equal((await save(start)).status, 409)
+  assert.deepEqual(await state(), { ...before, development: rows(cleared, rowB) })
+  assert.equal((await save({ ...start, revision: 3 })).status, 200)
+  const entry = { studyId: a, revision: 1, kind: 'experiment', title: 'Test', body: 'Test' }
+  assert.equal((await api('/api/entries', 'POST', entry)).status, 409)
+})
+
+test('development validates IDs, revisions and civil days through UTC+14', async (t) => {
+  const { api, state } = fixtures(t)
+  const { id: studyId } = await (await api('/api/studies', 'POST', study)).json()
+  const start = { studyId, startedOn: '2024-02-29', revision: 0 }
+  const put = (changes) => api('/api/development', 'PUT', { ...start, ...changes })
+  assert.ok(isCalendarDay('0001-01-01'))
+  assert.ok(isCalendarDay('2000-02-29'))
+  assert.equal(maxCalendarDay('2023-12-31T09:59:59.999Z'), '2023-12-31')
+  assert.equal(maxCalendarDay('2023-12-31T10:00:00.000Z'), '2024-01-01')
+  assert.equal(maxCalendarDay('9999-12-31T23:59:59Z'), '9999-12-31')
+  for (const studyId of [null, 0, 'invalid/id', ' a', 'x'.repeat(65), '', undefined])
+    assert.equal((await put({ studyId })).status, 400)
+  for (const revision of [undefined, -1, 1.5, '0', null, Number.MAX_SAFE_INTEGER])
+    assert.equal((await put({ revision })).status, 400)
+  for (const startedOn of [
+    undefined,
+    0,
+    '',
+    {},
+    '0000-01-01',
+    '1900-02-29',
+    '2023-02-29',
+    '2024-04-31',
+    '2024-13-01',
+    '2024-01-00',
+    '2024-2-1',
+    '2024-01-01 ',
+    ' 2024-01-01',
+    '2024-01-01T00:00:00Z',
+  ]) {
+    assert.equal(isCalendarDay(startedOn), false)
+    assert.equal((await put({ startedOn })).status, 400)
+  }
+  assert.equal((await put({ studyId: 'missing' })).status, 409)
+  assert.equal((await put({ revision: 1 })).status, 409)
+  const lastDay = maxCalendarDay(new Date().toISOString())
+  const future = new Date(Date.parse(lastDay) + 86400000).toISOString().slice(0, 10)
+  assert.equal((await put({ startedOn: future })).status, 400)
+  assert.deepEqual((await state()).development, [])
+  assert.equal((await put({ startedOn: lastDay })).status, 200)
+})
+
+test('only current ideas without recorded work since the first idea revision can change development', async (t) => {
+  const { api, state, env } = fixtures(t)
+  const { id } = await (await api('/api/studies', 'POST', { ...study, status: 'active' })).json()
+  const edit = (revision, status) => api('/api/studies/' + id, 'PUT', { ...study, status, revision })
+  const post = (revision, kind) =>
+    api('/api/entries', 'POST', { studyId: id, revision, kind, title: 'Test', body: 'Test' })
+  const put = (studyId, revision, startedOn = '2024-02-29') =>
+    api('/api/development', 'PUT', { studyId, revision, startedOn })
+  assert.equal((await put(id, 0)).status, 409)
+  assert.equal((await post(1, 'experiment')).status, 201)
+  assert.equal((await edit(1, 'idea')).status, 200)
+  assert.equal((await post(2, 'note')).status, 201)
+  const first = await (await put(id, 0)).json()
+  assert.equal(first.revision, 1)
+  for (const [revision, status] of [
+    [2, 'active'],
+    [3, 'review'],
+    [4, 'closed'],
+  ]) {
+    assert.equal((await edit(revision, status)).status, 200)
+    assert.equal((await put(id, 1, null)).status, 409)
+  }
+  assert.equal((await edit(5, 'idea')).status, 200)
+  assert.equal((await post(6, 'experiment')).status, 201)
+  assert.equal((await edit(6, 'idea')).status, 200)
+  assert.equal((await put(id, 1)).status, 409)
+  assert.deepEqual((await state()).development, [first])
+  const other = await (await api('/api/studies', 'POST', study)).json()
+  const insert = env.DB.prepare(
+    "INSERT INTO entries (id,studyId,title,body,kind,verdict,author,createdAt) VALUES (?,?,'T','T','finding','observation','a@example.org',?)",
+  )
+  insert.bind('old', other.id, '2000-01-01T00:00:00.000Z').run()
+  assert.equal((await put(other.id, 0)).status, 200)
+  insert.bind('same', other.id, other.updatedAt).run()
+  assert.equal((await put(other.id, 1, null)).status, 409)
 })

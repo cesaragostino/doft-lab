@@ -34,6 +34,10 @@ function sample() {
       { ...study, id: 'next', status: 'idea' },
     ],
     history: [{ ...study, status: 'idea' }],
+    development: [
+      { ...approval, startedOn: '2026-01-01' },
+      { ...approval, studyId: 'next', startedOn: null, revision: 2 },
+    ],
     agenda: [
       {
         ...stamp,
@@ -144,7 +148,7 @@ test('conserva Unicode, historial y archivos homónimos con sus propios datos y 
   assert.equal(await parts.get('bitacora.md').text(), markdown)
   assert.deepEqual(JSON.parse(await parts.get('records.json').text()), records)
   const manifest = JSON.parse(await parts.get('manifest.json').text())
-  assert.equal(manifest.version, 3)
+  assert.equal(manifest.version, 4)
   assert.deepEqual(manifest.items.map((item) => item.path).sort(), [
     'attachments/a.csv',
     'attachments/b.csv',
@@ -177,9 +181,10 @@ test('conserva Unicode, historial y archivos homónimos con sus propios datos y 
   for (const [id, data] of contents) assert.equal(restored.get(id), await data.text())
 })
 
-test('lee v1 y v2 sin prioridades y exige que el contenido coincida con la versión declarada', async () => {
+test('lee v1 a v3 sin inferir fechas de inicio y exige las listas propias de cada versión', async () => {
   const records = sample()
-  const { agenda, ...v2 } = records
+  const { development, ...v3 } = records
+  const { agenda, ...v2 } = v3
   const { studies, history, entries, files, approvals } = v2
   const legacy = { studies, history, entries, files, approvals }
   const parts = await unpack(await writeBackup(records, markdown, load, signal, () => {}))
@@ -205,15 +210,23 @@ test('lee v1 y v2 sin prioridades y exige que el contenido coincida con la versi
     assert.equal(await blob.text(), await contents.get(file.id).text())
   })
   assert.deepEqual(restoredFiles, ['a', 'b'])
-  assert.deepEqual(restored, { ...legacy, sources: [], sourceLinks: [], assessments: [], agenda: [] })
-  assert.deepEqual(await readBackup(await fixture(2, v2)), { ...v2, agenda: [] })
+  assert.deepEqual(restored, {
+    ...legacy,
+    sources: [],
+    sourceLinks: [],
+    assessments: [],
+    agenda: [],
+    development: [],
+  })
+  assert.deepEqual(await readBackup(await fixture(2, v2)), { ...v2, agenda: [], development: [] })
+  assert.deepEqual(await readBackup(await fixture(3, v3)), { ...v3, development: [] })
   assert.deepEqual(
     await readBackup(await writeBackup(restored, markdown, load, signal, () => {})),
     restored,
   )
   await assert.rejects(
     writeBackup(legacy, markdown, load, signal, () => {}),
-    /nueve listas/,
+    /diez listas/,
   )
   for (const [version, invalid] of [
     [1, records],
@@ -226,9 +239,16 @@ test('lee v1 y v2 sin prioridades y exige que el contenido coincida con la versi
     [2, records],
     ['2', v2],
     [3, v2],
-    [3, { ...records, agenda: [{ ...agenda[0], items: '[' }] }],
-    [3, { ...records, agenda: [...agenda, ...agenda] }],
-    [4, records],
+    [3, { ...v3, agenda: [{ ...agenda[0], items: '[' }] }],
+    [3, { ...v3, agenda: [...agenda, ...agenda] }],
+    [3, records],
+    [4, v3],
+    [4, { ...records, development: null }],
+    [4, { ...records, development: [...development, ...development] }],
+    [4, { ...records, development: [{ ...development[0], studyId: 'missing' }] }],
+    [4, { ...records, development: [{ ...development[0], startedOn: '2025-02-29' }] }],
+    [4, { ...records, development: [{ ...development[0], extra: true }] }],
+    [5, records],
   ]) {
     const delivered = []
     await assert.rejects(

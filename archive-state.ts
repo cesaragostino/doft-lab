@@ -1,6 +1,7 @@
 import { kinds, statuses, verdicts } from './shared.ts'
 import type { State, Study } from './shared.ts'
 import { parseAgenda } from './agenda.ts'
+import { isCalendarDay, maxCalendarDay } from './development.ts'
 import {
   assessmentFields,
   outcomes,
@@ -12,7 +13,8 @@ import {
 
 type LegacyRecords = Pick<State, 'studies' | 'history' | 'entries' | 'files' | 'approvals'>
 type EvidenceRecords = LegacyRecords & Evidence
-export type RecordsSnapshot = EvidenceRecords & Pick<State, 'agenda'>
+type AgendaRecords = EvidenceRecords & Pick<State, 'agenda'>
+export type RecordsSnapshot = AgendaRecords & Pick<State, 'development'>
 
 type Check = (v: unknown) => boolean
 type Rules<T> = { [K in keyof T]: Check }
@@ -106,13 +108,23 @@ const v2Tables = {
   },
 } satisfies TableRules<EvidenceRecords>
 
-const tables = {
+const v3Tables = {
   ...v2Tables,
   agenda: {
     ...stamp,
     id: (v) => v === 1,
     revision: positiveInt,
     items: (v) => text(320 * 1024)(v) && new TextEncoder().encode(v).length <= 320 * 1024,
+  },
+} satisfies TableRules<AgendaRecords>
+
+const tables = {
+  ...v3Tables,
+  development: {
+    ...stamp,
+    studyId: id,
+    revision: positiveInt,
+    startedOn: (v) => v === null || isCalendarDay(v),
   },
 } satisfies TableRules<RecordsSnapshot>
 
@@ -131,7 +143,7 @@ function exact(value: unknown, schema: object): value is Record<string, unknown>
   )
 }
 
-export function decodeRecords(value: unknown, version: 1 | 2 | 3): RecordsSnapshot {
+export function decodeRecords(value: unknown, version: 1 | 2 | 3 | 4): RecordsSnapshot {
   if (version === 1) {
     if (!exact(value, legacyTables)) throw new Error('La copia v1 debe contener cinco listas.')
     value = { ...value, sources: [], sourceLinks: [], assessments: [] }
@@ -139,13 +151,17 @@ export function decodeRecords(value: unknown, version: 1 | 2 | 3): RecordsSnapsh
   if (version === 1 || version === 2) {
     if (!exact(value, v2Tables)) throw new Error('La copia v2 debe contener ocho listas.')
     value = { ...value, agenda: [] }
-  } else if (version !== 3) throw new Error('Versión de copia desconocida.')
+  }
+  if (version === 1 || version === 2 || version === 3) {
+    if (!exact(value, v3Tables)) throw new Error('La copia v3 debe contener nueve listas.')
+    value = { ...value, development: [] }
+  } else if (version !== 4) throw new Error('Versión de copia desconocida.')
   validateRecords(value)
   return value
 }
 
 function validateShape(value: unknown): asserts value is RecordsSnapshot {
-  if (!exact(value, tables)) throw new Error('La copia v3 debe contener nueve listas.')
+  if (!exact(value, tables)) throw new Error('La copia v4 debe contener diez listas.')
   for (const [table, rules] of Object.entries(tables)) {
     const rows = value[table]
     if (!Array.isArray(rows)) throw new Error(`Se esperaba una lista en ${table}.`)
@@ -184,6 +200,11 @@ export function validateRecords(value: unknown): asserts value is RecordsSnapsho
       throw new Error('Faltan versiones en el historial de un estudio.')
   }
 
+  // Both the saved plan and start dates can refer to ideas completed since they were edited.
+  const ideas = new Set<string>()
+  for (const s of value.studies) if (s.status === 'idea') ideas.add(s.id)
+  for (const h of value.history) if (h.status === 'idea') ideas.add(h.id)
+
   if (value.agenda.length > 1) throw new Error('Hay listas de prioridades duplicadas.')
   if (value.agenda.length) {
     let raw: unknown
@@ -194,12 +215,19 @@ export function validateRecords(value: unknown): asserts value is RecordsSnapsho
     }
     const items = parseAgenda(raw)
     if (!items) throw new Error('La lista de prioridades es inválida.')
-    // Completed ideas stay in the last saved plan until someone edits the order again.
-    const ideas = new Set<string>()
-    for (const s of value.studies) if (s.status === 'idea') ideas.add(s.id)
-    for (const h of value.history) if (h.status === 'idea') ideas.add(h.id)
     if (items.some((item) => !ideas.has(item.studyId)))
       throw new Error('Una prioridad debe corresponder a un estudio que haya sido una idea.')
+  }
+
+  const development = new Set<string>()
+  for (const row of value.development) {
+    if (!ideas.has(row.studyId))
+      throw new Error('El inicio del trabajo debe corresponder a un estudio que haya sido una idea.')
+    if (development.has(row.studyId))
+      throw new Error('Hay registros de desarrollo duplicados para un estudio.')
+    if (row.startedOn !== null && row.startedOn > maxCalendarDay(row.createdAt))
+      throw new Error('La fecha de inicio es posterior al registro de desarrollo.')
+    development.add(row.studyId)
   }
 
   const approvals = new Map<string, Set<string>>()

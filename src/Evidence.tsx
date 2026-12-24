@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Plus, Link2, ChevronRight, ClipboardCheck } from 'lucide-react'
 import {
   clock,
@@ -18,7 +18,13 @@ import { TimeComparison, timeKey } from './TimeComparison'
 import { SourceDownloads, RecordDownload } from './SourceDownloads'
 import './evidence.css'
 
-type View = { lab: Lab; page: 'sources' | 'umf'; reload: () => Promise<void>; studyId?: string }
+type View = {
+  lab: Lab
+  page: 'sources' | 'umf'
+  reload: () => Promise<void>
+  studyId?: string
+  sourceId?: string
+}
 type Dialog =
   | { mode: 'source' }
   | { mode: 'link'; source: Source }
@@ -532,7 +538,7 @@ function SourceCard({
 }
 
 export function EvidencePage(props: View) {
-  const { lab, page, studyId } = props
+  const { lab, page, studyId, sourceId } = props
   const [dialog, edit] = useState<Dialog>()
   const [detail, inspect] = useState<Source>()
   const [version, change] = useState('')
@@ -541,10 +547,42 @@ export function EvidencePage(props: View) {
   const [all, showAll] = useState(!studyId)
   const { sources, sourceLinks } = lab.data
   const st = lab.studies.find((s) => s.id === studyId)
+  // The catalogue includes links to every revision of this study. An external
+  // selection must belong to that same set even if "Include other sources" was on.
+  const linkedIds = new Set(sourceLinks.filter((l) => l.studyId === studyId).map((l) => l.sourceId))
+  const requested = page === 'sources' && sourceId
+  const target =
+    requested && st && linkedIds.has(sourceId) ? sources.find((s) => s.id === sourceId) : undefined
+  const catalogue = st ? '#/sources/' + st.id : '#/sources'
+  useEffect(() => {
+    inspect(target)
+    if (!target) return
+    search('')
+    showAll(false)
+    selectCut(timeKey(target.nominal, target.unit))
+  }, [target])
+  if (requested && !target) {
+    return (
+      <section className="box ev-source-missing" role="alert">
+        <h2>{t('Fuente no disponible', 'Source unavailable', 'Quelle nicht verfügbar')}</h2>
+        <p>
+          {t(
+            'No se encontró esa fuente entre las vinculadas al estudio.',
+            'This source was not found among the sources linked to the study.',
+            'Diese Quelle wurde unter den mit der Studie verknüpften Quellen nicht gefunden.',
+          )}
+        </p>
+        <button className="link" onClick={() => window.location.replace(catalogue)}>
+          {t('Abrir catálogo de fuentes', 'Open source catalogue', 'Quellenkatalog öffnen')}
+          <ChevronRight size={15} />
+        </button>
+      </section>
+    )
+  }
   const term = norm(query)
   const list = sources.filter(
     (s) =>
-      (all || sourceLinks.some((x) => x.studyId === studyId && x.sourceId === s.id)) &&
+      (all || linkedIds.has(s.id)) &&
       (!term ||
         norm(
           [
@@ -652,7 +690,11 @@ export function EvidencePage(props: View) {
           wide
           withLanguage
           title={t('Detalle de la fuente', 'Source details', 'Quellendetails')}
-          close={() => inspect(undefined)}
+          close={() => {
+            inspect(undefined)
+            // Preserve this time point and let Back return directly to the map.
+            if (target) window.location.replace(catalogue)
+          }}
         >
           <SourceCard lab={lab} source={detail} expanded />
           <footer>

@@ -55,8 +55,16 @@ export interface AgendaRow {
   author: string
   createdAt: string
 }
+export interface DevelopmentRow {
+  studyId: string
+  startedOn: string | null
+  revision: number
+  author: string
+  createdAt: string
+}
 export interface State extends Evidence {
   agenda: AgendaRow[]
+  development: DevelopmentRow[]
   user: string
   local: boolean
   collaboration: boolean

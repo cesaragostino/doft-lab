@@ -10,7 +10,7 @@ El plan gratuito de [Workers](https://developers.cloudflare.com/workers/platform
 
 1. Creá una base D1 y un espacio de nombres de Workers KV exclusivos del laboratorio. La configuración de ejemplo utiliza KV para los adjuntos. El emulador local conserva su almacenamiento anterior. Si ya usás R2, mantené el enlace `BUCKET` en lugar de `ATTACHMENTS` hasta migrar y verificar todos los archivos.
 2. Copiá `wrangler.example.jsonc` a `wrangler.jsonc` en el entorno privado de despliegue. Completá el nombre e identificador de la base y el identificador del espacio KV. Conservá los enlaces `DB`, `ATTACHMENTS` y `ASSETS`, con `run_worker_first` activado y `preview_urls` desactivado. Dejá la configuración efectiva fuera de Git.
-3. Aplicá en la base remota las [migraciones de D1](https://developers.cloudflare.com/d1/reference/migrations/) pendientes, empezando por `migrations/0001_lab.sql`. Verificá las tablas de estudios, historial, entradas, archivos, aprobaciones, fuentes, vínculos, evaluaciones y prioridades (hasta la migración `0004_agenda.sql` incluida).
+3. Si actualizás un laboratorio existente, guardá primero una copia completa. Antes de activar el Worker, aplicá en la base remota las [migraciones de D1](https://developers.cloudflare.com/d1/reference/migrations/) pendientes, en orden desde `migrations/0001_lab.sql` hasta [`0005_development.sql`](../migrations/0005_development.sql) inclusive. Verificá las tablas de estudios, historial, entradas, archivos, aprobaciones, fuentes, vínculos, evaluaciones, prioridades y desarrollo. La última migración crea `development` sin asignar fechas de inicio a las ideas existentes.
 
 ## Primera publicación manual
 
@@ -30,7 +30,7 @@ El Worker valida firma, emisor, audiencia y cuenta. Una solicitud que llega al W
 
 - Entrá con una cuenta permitida. Creá un estudio, una nota y un adjunto pequeño. Recargá y comprobá la persistencia. El límite de la aplicación es **20 MiB por archivo**.
 - Desde una ventana privada sin sesión, probá la portada, `/api/state` y el enlace directo del adjunto. Repetí con una dirección ajena a la lista y en las direcciones alternativas habilitadas. Ninguna debe revelar contenido. Si algo queda abierto, desactivá la ruta y corregí la configuración antes de continuar.
-- Todos los invitados comparten el espacio. Para retirar acceso, actualizá ambas listas, revocá las sesiones y repetí la prueba. Antes de usar material real, elegí **Exportar → Descargar ZIP** y [probá la recuperación en un espacio local separado](../README.md#cómo-recuperar-una-copia-en-este-equipo). Verificá la versión y el adjunto que creaste. La exportación lee el estado y hace una solicitud por adjunto. La restauración se ejecuta en tu equipo y no modifica D1 ni KV en la nube.
+- Todos los invitados comparten el espacio. Para retirar acceso, actualizá ambas listas, revocá las sesiones y repetí la prueba. Antes de usar material real, elegí **Exportar → Descargar ZIP** y [probá la recuperación en un espacio local separado](../README.md#cómo-recuperar-una-copia-en-este-equipo). Verificá la versión y el adjunto que creaste. Si registraste una fecha de inicio en una idea de prueba, comprobá que también se haya recuperado en la copia local del ZIP v4. La exportación lee el estado y hace una solicitud por adjunto. La restauración se ejecuta en tu equipo y no modifica D1 ni KV en la nube.
 
 ## Automatización y dominio opcionales
 

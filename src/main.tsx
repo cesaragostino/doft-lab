@@ -35,6 +35,9 @@ import {
   LanguagePicker,
 } from './components'
 import { ideaHistory } from './priorityOrder'
+import { studyProgress } from './studyTree'
+import { useToday } from './Development'
+import { useBrowserState } from './StudyBrowser'
 import { EvidencePage } from './Evidence'
 import { Editor } from './Form'
 import { Overview, Collection, Details, PendingIdeas, type Page, labels } from './pages'
@@ -75,6 +78,8 @@ function App() {
     JSON.parse(localStorage.getItem(storeKey) ?? (demo ? '["rings","paths"]' : '[]')),
   )
   const loadRef = useRef(0)
+  const today = useToday()
+  const browser = useBrowserState()
   const reload = async () => {
     const id = ++loadRef.current
     const result = await request<State>('state')
@@ -169,7 +174,10 @@ function App() {
     openMenu(false)
     setPanel(p)
   }
+  const ideas = ideaHistory(data)
   const lab = {
+    today,
+    progress: studyProgress(data, ideas),
     data,
     studies,
     latest,
@@ -188,7 +196,6 @@ function App() {
         ? t('Copia local', 'Local copy', 'Lokale Kopie')
         : t('Local', 'Local', 'Lokal')
       : t('Privado', 'Private', 'Privat')
-  const ideas = ideaHistory(data)
   const counts = {
     pending: ideas.pendingCount,
     home: 0,
@@ -338,14 +345,14 @@ function App() {
             <EntryArticle lab={lab} entry={reading} />
           ) : detail ? (
             study ? (
-              <Details ideas={ideas} key={study.id} lab={lab} study={study} tab={tab} />
+              <Details reload={reload} ideas={ideas} key={study.id} lab={lab} study={study} tab={tab} />
             ) : (
               <Empty action={labels.studies} onAction={() => go('/studies')}>
                 {t('No se encontró ese estudio.', 'Study not found.', 'Studie nicht gefunden.')}
               </Empty>
             )
           ) : current === 'home' ? (
-            <Overview lab={lab} ideas={ideas} />
+            <Overview lab={lab} ideas={ideas} browser={browser} />
           ) : current === 'repo' ? (
             <Suspense
               fallback={
@@ -364,6 +371,7 @@ function App() {
               lab={lab}
               reload={reload}
               page={current}
+              sourceId={current === 'sources' ? tab : undefined}
               studyId={study?.id}
             />
           ) : (

@@ -24,6 +24,7 @@ function snapshot() {
   return {
     studies: [{ ...study, revision: 2, updatedAt: '2024-03-01T00:00:00.123Z' }],
     history: [{ ...study, status: 'idea' }],
+    development: [{ ...approval, startedOn: '2024-02-29', revision: 4 }],
     agenda: [
       {
         id: 1,
@@ -87,6 +88,7 @@ test('acepta la demo migrada con fechas sin milisegundos y entradas sin versión
       'migrations/0002_joint.sql',
       'migrations/0003_evidence.sql',
       'migrations/0004_agenda.sql',
+      'migrations/0005_development.sql',
     ]) {
       db.exec(readFileSync(new URL('../' + file, import.meta.url), 'utf8'))
     }
@@ -109,7 +111,7 @@ test('acepta el historial aprobado sin modificar datos y permite nombres de arch
   validateRecords(Object.fromEntries(Object.keys(data).map((key) => [key, []])))
 })
 
-test('exige sólo las nueve listas y los campos de la base, sin exponer datos en errores', () => {
+test('exige sólo las diez listas y los campos de la base, sin exponer datos en errores', () => {
   for (const value of [null, [], {}, { ...snapshot(), files: {} }, { ...snapshot(), user: 'privado' }]) {
     assert.throws(() => validateRecords(value), Error)
   }
@@ -159,6 +161,15 @@ test('valida tipos, longitudes, fechas de calendario y metadatos de archivos', (
     ['agenda', 'id', [0, 2, '1', true]],
     ['agenda', 'revision', [0, '1', 2.5, null]],
     ['agenda', 'items', [null, [], 'ä'.repeat(170000)]],
+    ['development', 'studyId', [null, 1, '', 'a/b']],
+    ['development', 'revision', [0, null, '1', 1.5]],
+    ['development', 'author', ['a', null, 'A@example.org']],
+    ['development', 'createdAt', ['2024-02-29', '2024-02-30T15:00:00Z', null]],
+    [
+      'development',
+      'startedOn',
+      [false, 0, '', '2024-2-9', '2024-02-29T00:00:00Z', '2023-02-29', '0000-01-01'],
+    ],
   ]) {
     for (const invalid of badValues) {
       const data = snapshot()
@@ -205,6 +216,29 @@ test('valida la agenda guardada aunque la idea ya tenga un hallazgo o cambie de 
     data.agenda[0].items = bad
     assert.throws(() => validateRecords(data), /^Error: (La lista de prioridades|Una prioridad)/)
   }
+})
+
+test('acepta el inicio o la vuelta a espera por idea, incluso con trabajo ya registrado', () => {
+  const data = snapshot()
+  data.agenda = []
+  const row = data.development[0]
+  validateRecords(data)
+  // The local date can already be March 1 at UTC+14.
+  row.startedOn = '2024-03-01'
+  validateRecords(data)
+  row.startedOn = '2024-03-02'
+  assert.throws(() => validateRecords(data), /fecha de inicio/)
+  row.startedOn = null
+  validateRecords(data)
+  data.history[0].status = 'active'
+  assert.throws(() => validateRecords(data), /estudio/)
+  data.studies[0].status = 'idea'
+  validateRecords(data)
+  data.development.push({ ...row, revision: 5, startedOn: '2024-02-29' })
+  assert.throws(() => validateRecords(data), /duplicados/)
+  data.development.pop()
+  delete row.startedOn
+  assert.throws(() => validateRecords(data), /Campos incorrectos en development/)
 })
 
 test('exige historial continuo, estable y referencias a versiones existentes', () => {
@@ -293,14 +327,22 @@ test('cada hallazgo y versión UMF lleva ediciones consecutivas desde uno en cua
   assert.throws(() => validateRecords(data), /ediciones/)
 })
 
-test('las columnas de restauración reproducen las nueve listas en SQLite con claves foráneas', () => {
+test('las columnas de restauración reproducen las diez listas en SQLite con claves foráneas', () => {
   const db = new DatabaseSync(':memory:')
   try {
     db.exec('PRAGMA foreign_keys = ON')
-    for (const file of ['0001_lab.sql', '0002_joint.sql', '0003_evidence.sql', '0004_agenda.sql']) {
+    for (const file of [
+      '0001_lab.sql',
+      '0002_joint.sql',
+      '0003_evidence.sql',
+      '0004_agenda.sql',
+      '0005_development.sql',
+    ]) {
       db.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'))
     }
     const records = snapshot()
+    records.studies.push({ ...records.history[0], id: 'next' })
+    records.development.push({ ...records.development[0], studyId: 'next', startedOn: null })
     const restored = {}
     for (const [table, keys] of Object.entries(archiveColumns)) {
       const statement = db.prepare(
