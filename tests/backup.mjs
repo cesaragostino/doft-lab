@@ -29,8 +29,26 @@ function sample() {
   }
   const approval = { ...stamp, studyId, revision: 1 }
   return {
-    studies: [{ ...study, revision: 2, updatedAt: '2026-01-02T00:00:00.123Z' }],
-    history: [study],
+    studies: [
+      { ...study, revision: 2, updatedAt: '2026-01-02T00:00:00.123Z' },
+      { ...study, id: 'next', status: 'idea' },
+    ],
+    history: [{ ...study, status: 'idea' }],
+    agenda: [
+      {
+        ...stamp,
+        id: 1,
+        revision: 4,
+        items: JSON.stringify([
+          {
+            studyId: 'next',
+            reason: '<!-- lang:es -->\nMedición\n<!-- lang:de -->\nMessung',
+            focus: true,
+          },
+          { studyId, reason: '', focus: false },
+        ]),
+      },
+    ],
     approvals: [approval],
     entries: [
       {
@@ -126,7 +144,7 @@ test('conserva Unicode, historial y archivos homónimos con sus propios datos y 
   assert.equal(await parts.get('bitacora.md').text(), markdown)
   assert.deepEqual(JSON.parse(await parts.get('records.json').text()), records)
   const manifest = JSON.parse(await parts.get('manifest.json').text())
-  assert.equal(manifest.version, 2)
+  assert.equal(manifest.version, 3)
   assert.deepEqual(manifest.items.map((item) => item.path).sort(), [
     'attachments/a.csv',
     'attachments/b.csv',
@@ -159,9 +177,10 @@ test('conserva Unicode, historial y archivos homónimos con sus propios datos y 
   for (const [id, data] of contents) assert.equal(restored.get(id), await data.text())
 })
 
-test('lee v1 con cinco listas y exige que el contenido coincida con la versión declarada', async () => {
+test('lee v1 y v2 sin prioridades y exige que el contenido coincida con la versión declarada', async () => {
   const records = sample()
-  const { studies, history, entries, files, approvals } = records
+  const { agenda, ...v2 } = records
+  const { studies, history, entries, files, approvals } = v2
   const legacy = { studies, history, entries, files, approvals }
   const parts = await unpack(await writeBackup(records, markdown, load, signal, () => {}))
   async function fixture(version, data) {
@@ -186,25 +205,30 @@ test('lee v1 con cinco listas y exige que el contenido coincida con la versión 
     assert.equal(await blob.text(), await contents.get(file.id).text())
   })
   assert.deepEqual(restoredFiles, ['a', 'b'])
-  assert.deepEqual(restored, { ...legacy, sources: [], sourceLinks: [], assessments: [] })
+  assert.deepEqual(restored, { ...legacy, sources: [], sourceLinks: [], assessments: [], agenda: [] })
+  assert.deepEqual(await readBackup(await fixture(2, v2)), { ...v2, agenda: [] })
   assert.deepEqual(
     await readBackup(await writeBackup(restored, markdown, load, signal, () => {})),
     restored,
   )
   await assert.rejects(
     writeBackup(legacy, markdown, load, signal, () => {}),
-    /ocho listas/,
+    /nueve listas/,
   )
   for (const [version, invalid] of [
     [1, records],
     [1, { ...legacy, sources: [] }],
     [2, legacy],
-    [2, { ...records, sourceLinks: undefined }],
-    [2, { ...records, assessments: [{ ...records.assessments[0], edition: 2 }] }],
-    [2, { ...records, sources: [{ ...records.sources[0], extra: true }] }],
-    [2, { ...records, sourceLinks: [{ ...records.sourceLinks[0], author: undefined }] }],
-    ['2', records],
-    [3, records],
+    [2, { ...v2, sourceLinks: undefined }],
+    [2, { ...v2, assessments: [{ ...records.assessments[0], edition: 2 }] }],
+    [2, { ...v2, sources: [{ ...records.sources[0], extra: true }] }],
+    [2, { ...v2, sourceLinks: [{ ...records.sourceLinks[0], author: undefined }] }],
+    [2, records],
+    ['2', v2],
+    [3, v2],
+    [3, { ...records, agenda: [{ ...agenda[0], items: '[' }] }],
+    [3, { ...records, agenda: [...agenda, ...agenda] }],
+    [4, records],
   ]) {
     const delivered = []
     await assert.rejects(

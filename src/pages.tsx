@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
   ArrowRight,
+  ListOrdered,
   Plus,
   ArrowUpRight,
   Pin,
@@ -40,6 +41,8 @@ import {
   pending,
 } from './components'
 
+import { FocusCard, PlanEditor, focusName, orderName, unranked } from './Priorities'
+import { ideaHistory } from './priorityOrder'
 export const labels = {
   get home() {
     return t('Vista general', 'Overview', 'Übersicht')
@@ -107,10 +110,16 @@ function Create({ page, lab, st }: { lab: Lab; page: Page; st?: Study }) {
     </button>
   )
 }
-export function Overview({ lab }: { lab: Lab }) {
+export function Overview({ lab, ideas }: { lab: Lab; ideas: Ideas }) {
   const { data, studies, pinned } = lab
+  const first = ideas.plan?.[0]
+  const focus = first?.focus ? studies.find((s) => s.id === first.studyId) : undefined
   const featured =
-    studies.find((s) => s.id === pinned[0]) ?? studies.find((s) => s.status === 'active') ?? studies[0]
+    studies.find((s) => s.id === pinned[0]) ??
+    focus ??
+    studies.find((s) => s.status === 'active') ??
+    studies[0]
+  const showFocus = !!focus && focus === featured
   const now = new Date().toLocaleDateString(locale, {
     weekday: 'long',
     day: 'numeric',
@@ -137,29 +146,33 @@ export function Overview({ lab }: { lab: Lab }) {
       </div>
       <div className="overview">
         <div className="major">
-          <div className="hero">
+          <div className={showFocus ? 'hero current-focus' : 'hero'}>
             <Wave />
             <div className="herotext">
               <div className="eyebrow">
                 {featured ? (
                   <>
                     <span className="beam" />
-                    {t('Estudio destacado', 'Featured study', 'Studie im Fokus')}
+                    {showFocus
+                      ? focusName()
+                      : t('Estudio destacado', 'Featured study', 'Hervorgehobene Studie')}
                   </>
                 ) : (
                   t('DOFT Lab · Investigación', 'DOFT Lab · Research', 'DOFT Lab · Forschung')
                 )}
               </div>
-              <h2>
+              <h2 className={showFocus ? 'focus-title' : undefined}>
                 {featured
                   ? lab.label('title', featured.title)
                   : t('Tu primer estudio', 'Your first study', 'Deine erste Studie')}
               </h2>
               <p>
                 {featured
-                  ? localizedMarkdown(featured.question)
-                      .replace(/[#*_~$`\[\]]/g, '')
-                      .slice(0, 200)
+                  ? showFocus && first?.reason
+                    ? localizedMarkdown(first.reason)
+                    : localizedMarkdown(featured.question)
+                        .replace(/[#*_~$`\[\]]/g, '')
+                        .slice(0, 200)
                   : t(
                       'Empezá con una pregunta. Podés sumar hipótesis, mediciones y hallazgos a medida que explorás.',
                       'Start with a question. Add hypotheses, measurements and findings as you explore.',
@@ -167,10 +180,19 @@ export function Overview({ lab }: { lab: Lab }) {
                     )}
               </p>
               {featured ? (
-                <a className="openstudy" href={'#/study/' + featured.id}>
-                  {t('Abrir estudio', 'Open study', 'Studie öffnen')}
-                  <ArrowUpRight size={17} />
-                </a>
+                <div className="hero-links">
+                  <a className="openstudy" href={'#/study/' + featured.id}>
+                    {showFocus
+                      ? t('Abrir propuesta', 'Open proposal', 'Vorschlag öffnen')
+                      : t('Abrir estudio', 'Open study', 'Studie öffnen')}
+                    <ArrowUpRight size={17} />
+                  </a>
+                  {showFocus && (
+                    <a className="link" href="#/pending">
+                      {t('Ver prioridades', 'View priorities', 'Prioritäten ansehen')}
+                    </a>
+                  )}
+                </div>
               ) : (
                 <button className="openstudy" onClick={() => lab.show({ mode: 'study' })}>
                   {t('Crear estudio', 'Create study', 'Studie anlegen')}
@@ -201,6 +223,7 @@ export function Overview({ lab }: { lab: Lab }) {
           </section>
         </div>
         <aside className="minor">
+          {!showFocus && <FocusCard lab={lab} items={ideas.plan ?? []} />}
           <section className="box recent">
             <div className="boxhead">
               <h2>{t('Bitácora reciente', 'Recent journal', 'Letzte Einträge')}</h2>
@@ -249,28 +272,6 @@ export function Overview({ lab }: { lab: Lab }) {
   )
 }
 
-// A new revision can move an idea to another status. Its origin and first recorded work stay visible.
-export function ideaHistory(lab: Lab) {
-  const origins = new Map<string, Study>()
-  for (const study of [...lab.data.history, ...lab.studies]) {
-    if (study.status !== 'idea') continue
-    const first = origins.get(study.id)
-    if (!first || study.revision < first.revision) origins.set(study.id, study)
-  }
-  const work = new Map<string, Entry>()
-  for (const entry of lab.data.entries) {
-    if (entry.kind !== 'experiment' && entry.kind !== 'finding') continue
-    const origin = origins.get(entry.studyId)
-    if (!origin) continue
-    // An older experiment cannot complete an idea that was only recorded later.
-    if (entry.revision === null ? entry.createdAt < origin.updatedAt : entry.revision < origin.revision)
-      continue
-    const first = work.get(entry.studyId)
-    if (!first || entry.createdAt < first.createdAt) work.set(entry.studyId, entry)
-  }
-  const pendingCount = lab.studies.filter((s) => origins.has(s.id) && !work.has(s.id)).length
-  return { origins, work, pendingCount }
-}
 type Ideas = ReturnType<typeof ideaHistory>
 const ideasTitle = (done: boolean) =>
   done
@@ -285,7 +286,19 @@ function WorkLink({ lab, entry }: { lab: Lab; entry: Entry }) {
   )
 }
 
-export function PendingIdeas({ lab, ideas, done }: { lab: Lab; ideas: Ideas; done: boolean }) {
+export function PendingIdeas({
+  lab,
+  ideas,
+  done,
+  reload,
+}: {
+  lab: Lab
+  ideas: Ideas
+  done: boolean
+  reload: () => Promise<void>
+}) {
+  const [editing, setEditing] = useState(false)
+  const choicesToOrder = lab.studies.filter((s) => ideas.origins.has(s.id) && !ideas.work.has(s.id))
   const [query, setQuery] = useState('')
   const search = norm(query)
   const choices = [
@@ -302,27 +315,31 @@ export function PendingIdeas({ lab, ideas, done }: { lab: Lab; ideas: Ideas; don
       selected: done,
     },
   ]
-  const matches = lab.studies.flatMap((study) => {
-    const origin = ideas.origins.get(study.id)
-    const entry = ideas.work.get(study.id)
-    if (!origin || !!entry !== done) return []
-    if (
-      search &&
-      !norm(
-        [
-          lab.terms('title', study.title),
-          lab.terms('topic', study.topic),
-          study.question,
-          lab.terms('title', origin.title),
-          lab.terms('topic', origin.topic),
-          author(origin.author),
-          lab.terms('title', entry?.title),
-        ].join(' '),
-      ).includes(search)
-    )
-      return []
-    return [{ study, origin, entry }]
-  })
+  const matches = lab.studies
+    .flatMap((study) => {
+      const origin = ideas.origins.get(study.id)
+      const entry = ideas.work.get(study.id)
+      if (!origin || !!entry !== done) return []
+      const priority = ideas.priorities.get(study.id)
+      if (
+        search &&
+        !norm(
+          [
+            lab.terms('title', study.title),
+            lab.terms('topic', study.topic),
+            study.question,
+            lab.terms('title', origin.title),
+            lab.terms('topic', origin.topic),
+            author(origin.author),
+            priority?.reason,
+            lab.terms('title', entry?.title),
+          ].join(' '),
+        ).includes(search)
+      )
+        return []
+      return [{ study, origin, entry, priority }]
+    })
+    .sort((a, b) => (a.priority?.rank ?? Infinity) - (b.priority?.rank ?? Infinity))
   const searchHint = t(
     'Buscar por título, origen o tema…',
     'Search by title, origin or topic…',
@@ -330,19 +347,51 @@ export function PendingIdeas({ lab, ideas, done }: { lab: Lab; ideas: Ideas; don
   )
   return (
     <>
-      <div className="heading">
+      {editing && ideas.plan && (
+        <PlanEditor
+          lab={lab}
+          initial={ideas.plan}
+          choices={choicesToOrder}
+          reload={reload}
+          close={() => setEditing(false)}
+        />
+      )}
+      <div className="heading idea-heading">
         <h1>{ideasTitle(done)}</h1>
-        <button className="primary" onClick={() => lab.show({ mode: 'study' })}>
-          <Plus /> {t('Nueva idea', 'New idea', 'Neue Idee')}
-        </button>
+        <div className="inline actions">
+          {!done && ideas.pendingCount > 0 && ideas.plan && (
+            <button className="secondary" onClick={() => setEditing(true)}>
+              <ListOrdered />
+              {orderName()}
+            </button>
+          )}
+          <button className="primary" onClick={() => lab.show({ mode: 'study' })}>
+            <Plus /> {t('Nueva idea', 'New idea', 'Neue Idee')}
+          </button>
+        </div>
       </div>
       <p className="idea-rule">
-        {t(
-          'Cada estudio que pasa por el estado Idea queda en esta lista. La idea sigue pendiente aunque cambie de estado o reciba notas e hipótesis. Pasa a Realizadas con el primer experimento o hallazgo registrado.',
-          'Studies that have had Idea status stay on this list. The first recorded experiment or finding moves an idea to Completed. Notes, hypotheses and status changes leave it pending.',
-          'Studien, die einmal den Status „Idee“ hatten, bleiben auf dieser Liste. Das erste dokumentierte Experiment oder der erste Befund verschiebt die Idee zu „Umgesetzt“. Bei Notizen, Hypothesen und Statusänderungen bleibt sie offen.',
-        )}
+        {done
+          ? t(
+              'Cada idea enlaza al primer experimento o hallazgo que quedó registrado en el Lab.',
+              'Each idea links to the first experiment or finding recorded in the lab.',
+              'Jede Idee verweist auf das erste im Labor dokumentierte Experiment oder den ersten Befund.',
+            )
+          : t(
+              'El foco indica en qué trabajamos ahora. El orden expresa prioridades y se decide aparte de las aprobaciones. Las ideas pasan a Realizadas con el primer experimento o hallazgo registrado en el Lab.',
+              'Focus shows what we are working on now. Priorities are independent of approvals. The first experiment or finding recorded in the lab moves an idea to Completed.',
+              'Der Schwerpunkt zeigt, woran wir gerade arbeiten. Prioritäten und Freigaben sind unabhängig. Das erste im Labor dokumentierte Experiment oder der erste Befund verschiebt die Idee zu „Umgesetzt“.',
+            )}
       </p>
+      {!done && !ideas.plan && (
+        <p role="alert">
+          {t(
+            'No se pudo leer el orden guardado.',
+            'Unable to read the saved order.',
+            'Gespeicherte Reihenfolge konnte nicht gelesen werden.',
+          )}
+        </p>
+      )}
       <section className="box">
         <div className="filters idea-filters">
           <nav aria-label={t('Ideas', 'Ideas', 'Ideen')}>
@@ -376,25 +425,45 @@ export function PendingIdeas({ lab, ideas, done }: { lab: Lab; ideas: Ideas; don
                 : t('No hay ideas pendientes.', 'No pending ideas.', 'Keine offenen Ideen.')}
           </Empty>
         )}
-        {matches.map(({ study, origin, entry }) => (
-          <div key={study.id} className="studyrow idea-row">
-            <a href={'#/study/' + study.id}>
-              <StudyIcon study={study} />
-              <div className="idea-text">
-                <b>{lab.label('title', study.title)}</b>
-                {study.topic && <span>{lab.label('topic', study.topic)}</span>}
-                <small>
-                  {t('Origen', 'Origin', 'Ursprung')} · v{origin.revision} · {date(origin.updatedAt)} ·{' '}
-                  {author(origin.author)}
-                  {origin.title !== study.title && ' · ' + lab.label('title', origin.title)}
-                  {origin.topic &&
-                    origin.topic !== study.topic &&
-                    ' · ' + lab.label('topic', origin.topic)}
-                </small>
-              </div>
-              <ChevronRight size={16} />
-            </a>
-            {entry && <WorkLink lab={lab} entry={entry} />}
+        {matches.map(({ study, origin, entry, priority }, index) => (
+          <div key={study.id}>
+            {!done && (index === 0 || (!priority && matches[index - 1].priority)) && (
+              <h2 className="queue-heading">
+                {priority ? t('Orden de trabajo', 'Work order', 'Reihenfolge') : unranked()}
+              </h2>
+            )}
+            <div className={'studyrow idea-row' + (priority?.focus ? ' focus-row' : '')}>
+              <a href={'#/study/' + study.id}>
+                {priority ? (
+                  <span
+                    className="priority-n"
+                    aria-label={t('Prioridad', 'Priority', 'Priorität') + ' ' + priority.rank}
+                  >
+                    {priority.rank}
+                  </span>
+                ) : (
+                  <StudyIcon study={study} />
+                )}
+                <div className="idea-text">
+                  {priority?.focus && <strong className="focus-caption">{focusName()}</strong>}
+                  <b>{lab.label('title', study.title)}</b>
+                  {priority?.reason && (
+                    <span className="priority-reason">{localizedMarkdown(priority.reason)}</span>
+                  )}
+                  {study.topic && <span>{lab.label('topic', study.topic)}</span>}
+                  <small>
+                    {t('Origen', 'Origin', 'Ursprung')} · v{origin.revision} · {date(origin.updatedAt)} ·{' '}
+                    {author(origin.author)}
+                    {origin.title !== study.title && ' · ' + lab.label('title', origin.title)}
+                    {origin.topic &&
+                      origin.topic !== study.topic &&
+                      ' · ' + lab.label('topic', origin.topic)}
+                  </small>
+                </div>
+                <ChevronRight size={16} />
+              </a>
+              {entry && <WorkLink lab={lab} entry={entry} />}
+            </div>
           </div>
         ))}
       </section>
@@ -526,6 +595,7 @@ export function Details({
   ideas: Ideas
 }) {
   const idea = ideas.origins.has(st.id)
+  const priority = ideas.priorities.get(st.id)
   const work = ideas.work.get(st.id)
   const showApproval = !!st.joint || (!idea && !work && st.status !== 'closed')
   const pinned = lab.pinned.includes(st.id)
@@ -618,12 +688,21 @@ export function Details({
                 </span>
                 <WorkLink lab={lab} entry={work} />
               </>
+            ) : priority ? (
+              <a href="#/pending" className="focus-detail">
+                <strong>
+                  {priority.focus
+                    ? focusName()
+                    : t('Prioridad', 'Priority', 'Priorität') + ' ' + priority.rank}
+                </strong>
+                {priority.reason && ' · ' + localizedMarkdown(priority.reason)}
+              </a>
             ) : (
               <span>
                 {t(
-                  'Idea pendiente de un experimento o hallazgo.',
-                  'Idea awaiting an experiment or finding.',
-                  'Offene Idee. Ein Experiment oder Befund steht noch aus.',
+                  'Idea sin prioridad asignada. Aún no hay experimentos ni hallazgos registrados en el Lab.',
+                  'This idea is unranked. No experiment or finding has been recorded yet.',
+                  'Idee ohne Priorität. Ein Experiment oder Befund steht noch aus.',
                 )}
               </span>
             )}

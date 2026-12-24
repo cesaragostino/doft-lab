@@ -8,9 +8,10 @@ import {
   type Source,
   type SourceLink,
 } from '../evidence.ts'
+import { parseAgenda } from '../agenda.ts'
 import { readLabels } from '../record-labels.ts'
 import { validImageHeader, kinds, statuses, verdicts } from '../shared.ts'
-import type { Approval, Attachment, Entry, State, Study } from '../shared.ts'
+import type { AgendaRow, Approval, Attachment, Entry, State, Study } from '../shared.ts'
 
 export interface LabEnv {
   DB: D1Database
@@ -35,7 +36,7 @@ export function failure(status: number, error: string) {
 }
 
 function json(
-  value: Source | SourceLink | Assessment | Study | State | Approval | Attachment | Entry,
+  value: AgendaRow | Source | SourceLink | Assessment | Study | State | Approval | Attachment | Entry,
   status = 200,
 ) {
   return Response.json(value, { status, headers })
@@ -140,20 +141,21 @@ async function state(env: LabEnv, user: string, local: boolean, collaboration: b
     env.DB.prepare('SELECT * FROM sources ORDER BY createdAt DESC, id'),
     env.DB.prepare('SELECT * FROM sourceLinks ORDER BY createdAt DESC, sourceId'),
     env.DB.prepare('SELECT * FROM assessments ORDER BY createdAt DESC, edition DESC, id'),
+    env.DB.prepare('SELECT * FROM agenda'),
   ])
   // A single D1 transaction keeps all lists on the same revision.
-  const [studies, entries, files, history, approvals, sources, sourceLinks, assessments] = result.map(
-    (row) => row.results,
-  ) as unknown as [
-    Study[],
-    Entry[],
-    Attachment[],
-    Study[],
-    Approval[],
-    Source[],
-    SourceLink[],
-    Assessment[],
-  ]
+  const [studies, entries, files, history, approvals, sources, sourceLinks, assessments, agenda] =
+    result.map((row) => row.results) as unknown as [
+      Study[],
+      Entry[],
+      Attachment[],
+      Study[],
+      Approval[],
+      Source[],
+      SourceLink[],
+      Assessment[],
+      AgendaRow[],
+    ]
   return json({
     user,
     local,
@@ -166,7 +168,47 @@ async function state(env: LabEnv, user: string, local: boolean, collaboration: b
     sources,
     sourceLinks,
     assessments,
+    agenda,
   })
+}
+
+async function saveAgenda(request: Request, db: D1Database, user: string) {
+  const data = await readBody(request)
+  const expected = data.revision === 0 ? 0 : revision(data.revision)
+  const items = parseAgenda(data.items)
+  if (!items || !Number.isSafeInteger(expected + 1))
+    return failure(400, 'Revisá las prioridades y el foco.')
+
+  // Match ideaHistory's first idea revision, including legacy entries without a revision.
+  // Validate the entire list and the previous revision in the write itself. A concurrent
+  // experiment or another editor's reorder must cause a conflict, never a partial save.
+  const saved = await db
+    .prepare(
+      `INSERT INTO agenda (id, revision, items, author, createdAt)
+       SELECT 1, ?, draft.items, ?, ? FROM (SELECT ? AS items) draft
+       WHERE ? = COALESCE((SELECT revision FROM agenda WHERE id=1), 0)
+       AND NOT EXISTS (
+         SELECT json_extract(value, '$.studyId') FROM json_each(draft.items)
+         EXCEPT
+         SELECT origin.id FROM (
+           SELECT id, revision, updatedAt, ROW_NUMBER() OVER (PARTITION BY id ORDER BY revision) AS seq
+           FROM (
+             SELECT id, revision, updatedAt FROM studies WHERE status='idea'
+             UNION ALL
+             SELECT id, revision, updatedAt FROM history WHERE status='idea'
+           )
+         ) origin
+         LEFT JOIN entries e ON e.studyId = origin.id AND e.kind IN ('experiment','finding')
+           AND (e.revision >= origin.revision OR (e.revision IS NULL AND e.createdAt >= origin.updatedAt))
+         WHERE origin.seq = 1 AND e.id IS NULL
+       )
+       ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, items=excluded.items,
+         author=excluded.author, createdAt=excluded.createdAt
+       RETURNING *`,
+    )
+    .bind(expected + 1, user, new Date().toISOString(), JSON.stringify(items), expected)
+    .first<AgendaRow>()
+  return saved ? json(saved) : failure(409, 'La lista de pendientes cambió. Recargá y revisá el orden.')
 }
 
 const conflict = () => failure(409, 'El estudio cambió. Recargá y revisá la nueva versión.')
@@ -472,6 +514,7 @@ export async function serve(
     }
     if (method === 'GET' && path === '/api/labels') return await labels(env)
     if (method === 'GET' && path === '/api/state') return await state(env, user, local, collaboration)
+    if (method === 'PUT' && path === '/api/agenda') return await saveAgenda(request, env.DB, user)
     if (method === 'POST' && path === '/api/studies')
       return await saveStudy(request, env.DB, user, undefined, collaboration)
     if (method === 'POST' && path === '/api/entries') return await addEntry(request, env.DB, user)

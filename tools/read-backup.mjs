@@ -23,7 +23,7 @@ function parseManifest(manifest, entries) {
   if (
     manifest?.format !== format ||
     Object.keys(manifest).length !== 4 ||
-    (manifest.version !== 1 && manifest.version !== version) ||
+    ![1, 2, version].includes(manifest.version) ||
     typeof manifest.createdAt !== 'string' ||
     !Number.isFinite(Date.parse(manifest.createdAt)) ||
     new Date(manifest.createdAt).toISOString() !== manifest.createdAt ||

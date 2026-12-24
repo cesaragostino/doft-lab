@@ -34,9 +34,10 @@ import {
   Empty,
   LanguagePicker,
 } from './components'
+import { ideaHistory } from './priorityOrder'
 import { EvidencePage } from './Evidence'
 import { Editor } from './Form'
-import { Overview, Collection, Details, PendingIdeas, ideaHistory, type Page, labels } from './pages'
+import { Overview, Collection, Details, PendingIdeas, type Page, labels } from './pages'
 import { t, language, subscribeLanguage, errorMessage, author, avatar, request, demo } from './data'
 import '@fontsource-variable/inter'
 import '@fontsource/ibm-plex-mono/latin-500.css'
@@ -187,7 +188,7 @@ function App() {
         ? t('Copia local', 'Local copy', 'Lokale Kopie')
         : t('Local', 'Local', 'Lokal')
       : t('Privado', 'Private', 'Privat')
-  const ideas = ideaHistory(lab)
+  const ideas = ideaHistory(data)
   const counts = {
     pending: ideas.pendingCount,
     home: 0,
@@ -344,7 +345,7 @@ function App() {
               </Empty>
             )
           ) : current === 'home' ? (
-            <Overview lab={lab} />
+            <Overview lab={lab} ideas={ideas} />
           ) : current === 'repo' ? (
             <Suspense
               fallback={
@@ -356,7 +357,7 @@ function App() {
               <Repository lab={lab} studyId={id} source={tab} item={item} />
             </Suspense>
           ) : current === 'pending' ? (
-            <PendingIdeas lab={lab} ideas={ideas} done={id === 'done'} />
+            <PendingIdeas key={id} reload={reload} lab={lab} ideas={ideas} done={id === 'done'} />
           ) : current === 'sources' || current === 'umf' ? (
             <EvidencePage
               key={current + '/' + (id || '')}

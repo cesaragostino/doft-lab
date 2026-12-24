@@ -23,7 +23,16 @@ function snapshot() {
   const approval = { studyId, revision: 1, author, createdAt }
   return {
     studies: [{ ...study, revision: 2, updatedAt: '2024-03-01T00:00:00.123Z' }],
-    history: [study],
+    history: [{ ...study, status: 'idea' }],
+    agenda: [
+      {
+        id: 1,
+        revision: 2,
+        createdAt,
+        author,
+        items: JSON.stringify([{ studyId, reason: 'Abrir la comparación', focus: true }]),
+      },
+    ],
     entries: [
       { ...approval, id: 'e', title: 'Prueba', body: '🔍', kind: 'finding', verdict: 'supported' },
     ],
@@ -77,6 +86,7 @@ test('acepta la demo migrada con fechas sin milisegundos y entradas sin versión
       'tools/demo.sql',
       'migrations/0002_joint.sql',
       'migrations/0003_evidence.sql',
+      'migrations/0004_agenda.sql',
     ]) {
       db.exec(readFileSync(new URL('../' + file, import.meta.url), 'utf8'))
     }
@@ -99,7 +109,7 @@ test('acepta el historial aprobado sin modificar datos y permite nombres de arch
   validateRecords(Object.fromEntries(Object.keys(data).map((key) => [key, []])))
 })
 
-test('exige sólo las ocho listas y los campos de la base, sin exponer datos en errores', () => {
+test('exige sólo las nueve listas y los campos de la base, sin exponer datos en errores', () => {
   for (const value of [null, [], {}, { ...snapshot(), files: {} }, { ...snapshot(), user: 'privado' }]) {
     assert.throws(() => validateRecords(value), Error)
   }
@@ -146,6 +156,9 @@ test('valida tipos, longitudes, fechas de calendario y metadatos de archivos', (
     ['sourceLinks', 'revision', [0, -1, '1', null]],
     ['assessments', 'edition', [0, -1, 1.5, '1']],
     ['assessments', 'result', ['observation', 'withdrawn', null]],
+    ['agenda', 'id', [0, 2, '1', true]],
+    ['agenda', 'revision', [0, '1', 2.5, null]],
+    ['agenda', 'items', [null, [], 'ä'.repeat(170000)]],
   ]) {
     for (const invalid of badValues) {
       const data = snapshot()
@@ -160,7 +173,7 @@ test('rechaza claves duplicadas y referencias huérfanas en todas las listas', (
     const data = snapshot()
     data[key].push({ ...data[key][0] })
     assert.throws(() => validateRecords(data), /duplicad|misma cuenta/)
-    if (key === 'studies' || key === 'sources') continue
+    if (key === 'studies' || key === 'sources' || key === 'agenda') continue
     data[key].pop()
     if (key === 'assessments') {
       data[key][0].entryId = 'otra'
@@ -169,6 +182,28 @@ test('rechaza claves duplicadas y referencias huérfanas en todas las listas', (
     }
     data[key][0][key === 'history' ? 'id' : 'studyId'] = 'otra'
     assert.throws(() => validateRecords(data), /estudio|versión/)
+  }
+})
+
+test('valida la agenda guardada aunque la idea ya tenga un hallazgo o cambie de estado', () => {
+  const data = snapshot()
+  validateRecords(data)
+  data.history[0].status = 'active'
+  assert.throws(() => validateRecords(data), /estudio/)
+  data.studies[0].status = 'idea'
+  validateRecords(data)
+  const item = JSON.parse(data.agenda[0].items)[0]
+  for (const bad of [
+    '{contenido privado',
+    'null',
+    JSON.stringify([item, item]),
+    JSON.stringify([{ ...item, studyId: 'otro' }]),
+    JSON.stringify([{ ...item, reason: 'A'.repeat(1001) }]),
+    JSON.stringify([{ ...item, focus: 1 }]),
+    JSON.stringify([{ ...item, hidden: 1 }]),
+  ]) {
+    data.agenda[0].items = bad
+    assert.throws(() => validateRecords(data), /^Error: (La lista de prioridades|Una prioridad)/)
   }
 })
 
@@ -258,11 +293,11 @@ test('cada hallazgo y versión UMF lleva ediciones consecutivas desde uno en cua
   assert.throws(() => validateRecords(data), /ediciones/)
 })
 
-test('las columnas de restauración reproducen las ocho listas en SQLite con claves foráneas', () => {
+test('las columnas de restauración reproducen las nueve listas en SQLite con claves foráneas', () => {
   const db = new DatabaseSync(':memory:')
   try {
     db.exec('PRAGMA foreign_keys = ON')
-    for (const file of ['0001_lab.sql', '0002_joint.sql', '0003_evidence.sql']) {
+    for (const file of ['0001_lab.sql', '0002_joint.sql', '0003_evidence.sql', '0004_agenda.sql']) {
       db.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'))
     }
     const records = snapshot()

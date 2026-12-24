@@ -1,3 +1,4 @@
+import { ideaHistory } from './priorityOrder'
 import { evidenceExport } from './evidenceLabels'
 import type { Attachment, State, Kind, Verdict, Status } from '../shared'
 
@@ -140,6 +141,14 @@ export function relative(v: string) {
 
 // The Worker returns Spanish messages. Translate them at render time so an open form can switch language.
 const messages: Record<string, [en: string, de: string]> = {
+  'La lista de pendientes cambió. Recargá y revisá el orden.': [
+    'The list has changed. Refresh and review the order.',
+    'Die Liste wurde geändert. Aktualisiere die Ansicht und prüfe die Reihenfolge.',
+  ],
+  'Revisá las prioridades y el foco.': [
+    'Check the priorities and current focus.',
+    'Prüfe die Prioritäten und den Schwerpunkt.',
+  ],
   'Disponible únicamente en este equipo.': [
     'Only available on this device.',
     'Nur auf diesem Gerät verfügbar.',
@@ -285,7 +294,30 @@ export function markdownExport(s: State, path?: (file: Attachment) => string) {
           links.has(id) ? '](' + links.get(id) + ')' : match,
         )
       : text
+  const order = ideaHistory(s).plan
+  const plan = order?.length
+    ? '# ' +
+      t('Prioridades', 'Priorities', 'Prioritäten') +
+      '\n\n' +
+      order
+        .map((item, i) => {
+          const study = s.studies.find((st) => st.id === item.studyId)!
+          return (
+            i +
+            1 +
+            '. ' +
+            (item.focus
+              ? '**' + t('Foco actual', 'Current focus', 'Aktueller Schwerpunkt') + '** · '
+              : '') +
+            study.title +
+            (item.reason ? ' — ' + localizedMarkdown(item.reason) : '')
+          )
+        })
+        .join('\n') +
+      '\n\n---\n\n'
+    : ''
   return (
+    plan +
     s.studies
       .map((st) => {
         const entries = s.entries.filter((e) => e.studyId === st.id)
@@ -325,6 +357,7 @@ export function markdownExport(s: State, path?: (file: Attachment) => string) {
             : []),
         ].join('\n\n')
       })
-      .join('\n\n---\n\n') + evidenceExport(s, t)
+      .join('\n\n---\n\n') +
+    evidenceExport(s, t)
   )
 }

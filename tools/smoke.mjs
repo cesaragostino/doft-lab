@@ -69,6 +69,7 @@ async function checkBackup(download, data, attachment) {
       sources: data.sources,
       sourceLinks: data.sourceLinks,
       assessments: data.assessments,
+      agenda: data.agenda,
     })
     const path = 'attachments/' + attachment.id + '.csv'
     assert.equal(await text(path), 't,y\n0,1')
@@ -270,6 +271,13 @@ try {
   await page.setViewportSize({ width: 1280, height: 900 })
   const pendingLink = page.locator('.mainnav a[href="#/pending"]')
   const pendingCount = async () => Number(await pendingLink.locator('span').textContent())
+  const otherTitle = title + ' · control'
+  const otherIdea = page.locator('.idea-row').filter({ hasText: otherTitle })
+  await pendingLink.click()
+  await button('Nueva idea')
+  await fill(otherTitle, '¿Se registra el control sintético?')
+  await submit()
+  await page.getByRole('heading', { name: otherTitle }).waitFor()
   const prior = await pendingCount()
   const ideaTitle = title + ' · idea'
   const idea = page.locator('.idea-row').filter({ hasText: ideaTitle })
@@ -294,6 +302,42 @@ try {
   await page.fill('.idea-filters input', 'reloj sintetico')
   await idea.getByText('Reloj sintético').waitFor()
   assert.equal(await pendingCount(), prior + 1)
+  await page.fill('.idea-filters input', '')
+  await button('Ordenar prioridades')
+  await button('Marcar como foco · ' + ideaTitle)
+  await button('Cancelar')
+  assert.deepEqual(
+    (await (await page.request.get('http://127.0.0.1:8791/api/state')).json()).agenda,
+    state.agenda,
+  )
+  await button('Ordenar prioridades')
+  await button('Priorizar · ' + ideaTitle)
+  // Pin and unpin each test idea to start ahead of any previous smoke runs.
+  for (const name of [ideaTitle, otherTitle]) {
+    await button('Marcar como foco · ' + name)
+    await button('Quitar foco · ' + name)
+  }
+  const ranked = page.locator('dialog .plan-item:not(.plan-line) b')
+  assert.deepEqual((await ranked.allTextContents()).slice(0, 2), [otherTitle, ideaTitle])
+  await button('Subir · ' + ideaTitle)
+  assert.deepEqual((await ranked.allTextContents()).slice(0, 2), [ideaTitle, otherTitle])
+  await button('Marcar como foco · ' + ideaTitle)
+  assert.ok(await page.getByRole('button', { name: 'Subir · ' + otherTitle }).isDisabled())
+  const reason = 'Verificar la señal sintética antes del control.'
+  await button('Motivo · ' + ideaTitle)
+  await page.getByRole('textbox', { name: 'Motivo · ' + ideaTitle }).fill(reason)
+  await button('Guardar orden')
+  await idea.getByText(reason).waitFor()
+  await page.reload()
+  await idea.getByText('Foco actual').waitFor()
+  assert.equal(await idea.locator('.priority-reason').textContent(), reason)
+  assert.equal(await idea.locator('.priority-n').textContent(), '1')
+  assert.equal(await otherIdea.locator('.priority-n').textContent(), '2')
+  assert.equal(await pendingCount(), prior + 1)
+  await click('.mainnav a[href="#/home"]')
+  await page.locator('.current-focus').getByText(reason).waitFor()
+  assert.equal(await page.locator('.focus-title').textContent(), ideaTitle)
+  await click('.current-focus a[href="#/pending"]')
   await idea.locator('a').click()
   await button('Nueva entrada')
   await page.selectOption('dialog .fieldsrow select', 'experiment')
@@ -305,6 +349,9 @@ try {
   await pendingLink.click()
   await page.getByRole('heading', { name: 'Ideas pendientes' }).waitFor()
   assert.equal(await idea.count(), 0)
+  assert.equal(await otherIdea.locator('.priority-n').textContent(), '1')
+  assert.equal(await page.locator('.idea-row .focus-caption').count(), 0)
+  console.log('OK · cancelar, ordenar, guardar y conservar el motivo sin heredar el foco al terminar')
   await click('.idea-filters a[href="#/pending/done"]')
   await page.getByRole('heading', { name: 'Ideas realizadas' }).waitFor()
   await idea.locator('.idea-work').filter({ hasText: 'Experimento' }).waitFor()

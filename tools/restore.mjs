@@ -103,6 +103,7 @@ try {
       count(records.sources, 'fuente', 'fuentes'),
       count(records.sourceLinks, 'vínculo', 'vínculos'),
       count(records.assessments, 'evaluación', 'evaluaciones'),
+      count(records.agenda, 'lista de prioridades', 'listas de prioridades'),
     ].join(' · '),
   )
   if (!verify) console.log('Para abrirla, ejecutá npm run restored -- ' + name)

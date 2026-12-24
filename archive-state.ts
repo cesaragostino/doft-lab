@@ -1,5 +1,6 @@
 import { kinds, statuses, verdicts } from './shared.ts'
 import type { State, Study } from './shared.ts'
+import { parseAgenda } from './agenda.ts'
 import {
   assessmentFields,
   outcomes,
@@ -10,7 +11,8 @@ import {
 } from './evidence.ts'
 
 type LegacyRecords = Pick<State, 'studies' | 'history' | 'entries' | 'files' | 'approvals'>
-export type RecordsSnapshot = LegacyRecords & Evidence
+type EvidenceRecords = LegacyRecords & Evidence
+export type RecordsSnapshot = EvidenceRecords & Pick<State, 'agenda'>
 
 type Check = (v: unknown) => boolean
 type Rules<T> = { [K in keyof T]: Check }
@@ -90,7 +92,7 @@ function textRules<T extends Record<string, number>>(limits: T) {
   return rules
 }
 
-const tables = {
+const v2Tables = {
   ...legacyTables,
   sources: { ...stamp, id, ...textRules(sourceFields) },
   sourceLinks: { ...stamp, studyId: id, revision: positiveInt, sourceId: id },
@@ -101,6 +103,16 @@ const tables = {
     edition: positiveInt,
     ...textRules(assessmentFields),
     result: oneOf(outcomes),
+  },
+} satisfies TableRules<EvidenceRecords>
+
+const tables = {
+  ...v2Tables,
+  agenda: {
+    ...stamp,
+    id: (v) => v === 1,
+    revision: positiveInt,
+    items: (v) => text(320 * 1024)(v) && new TextEncoder().encode(v).length <= 320 * 1024,
   },
 } satisfies TableRules<RecordsSnapshot>
 
@@ -119,17 +131,21 @@ function exact(value: unknown, schema: object): value is Record<string, unknown>
   )
 }
 
-export function decodeRecords(value: unknown, version: 1 | 2): RecordsSnapshot {
+export function decodeRecords(value: unknown, version: 1 | 2 | 3): RecordsSnapshot {
   if (version === 1) {
     if (!exact(value, legacyTables)) throw new Error('La copia v1 debe contener cinco listas.')
     value = { ...value, sources: [], sourceLinks: [], assessments: [] }
-  } else if (version !== 2) throw new Error('Versión de copia desconocida.')
+  }
+  if (version === 1 || version === 2) {
+    if (!exact(value, v2Tables)) throw new Error('La copia v2 debe contener ocho listas.')
+    value = { ...value, agenda: [] }
+  } else if (version !== 3) throw new Error('Versión de copia desconocida.')
   validateRecords(value)
   return value
 }
 
 function validateShape(value: unknown): asserts value is RecordsSnapshot {
-  if (!exact(value, tables)) throw new Error('La copia v2 debe contener ocho listas.')
+  if (!exact(value, tables)) throw new Error('La copia v3 debe contener nueve listas.')
   for (const [table, rules] of Object.entries(tables)) {
     const rows = value[table]
     if (!Array.isArray(rows)) throw new Error(`Se esperaba una lista en ${table}.`)
@@ -166,6 +182,24 @@ export function validateRecords(value: unknown): asserts value is RecordsSnapsho
   for (const s of studies.values()) {
     if ((history.get(s.id)?.size ?? 0) !== s.revision - 1)
       throw new Error('Faltan versiones en el historial de un estudio.')
+  }
+
+  if (value.agenda.length > 1) throw new Error('Hay listas de prioridades duplicadas.')
+  if (value.agenda.length) {
+    let raw: unknown
+    try {
+      raw = JSON.parse(value.agenda[0].items)
+    } catch {
+      throw new Error('La lista de prioridades es inválida.')
+    }
+    const items = parseAgenda(raw)
+    if (!items) throw new Error('La lista de prioridades es inválida.')
+    // Completed ideas stay in the last saved plan until someone edits the order again.
+    const ideas = new Set<string>()
+    for (const s of value.studies) if (s.status === 'idea') ideas.add(s.id)
+    for (const h of value.history) if (h.status === 'idea') ideas.add(h.id)
+    if (items.some((item) => !ideas.has(item.studyId)))
+      throw new Error('Una prioridad debe corresponder a un estudio que haya sido una idea.')
   }
 
   const approvals = new Map<string, Set<string>>()

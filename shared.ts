@@ -43,7 +43,20 @@ export interface Approval {
   author: string
   createdAt: string
 }
+export interface AgendaItem {
+  studyId: string
+  reason: string
+  focus: boolean
+}
+export interface AgendaRow {
+  id: 1
+  revision: number
+  items: string
+  author: string
+  createdAt: string
+}
 export interface State extends Evidence {
+  agenda: AgendaRow[]
   user: string
   local: boolean
   collaboration: boolean

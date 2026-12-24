@@ -23,6 +23,7 @@ function fixtures(t) {
   db.exec(readFileSync(new URL('../migrations/0001_lab.sql', import.meta.url), 'utf8'))
   db.exec(readFileSync(new URL('../migrations/0002_joint.sql', import.meta.url), 'utf8'))
   db.exec(readFileSync(new URL('../migrations/0003_evidence.sql', import.meta.url), 'utf8'))
+  db.exec(readFileSync(new URL('../migrations/0004_agenda.sql', import.meta.url), 'utf8'))
   const DB = {
     prepare(sql) {
       const stmt = db.prepare(sql)
@@ -546,4 +547,127 @@ test('presentation labels are optional, private, and separate from records and a
   }
   assert.deepEqual(await (await api(url)).json(), [])
   assert.deepEqual(await state(), original)
+})
+
+test('the private priority list is shared, revision guarded and separate from protocol approvals', async (t) => {
+  const { api, state, request, env } = fixtures(t)
+  const owner = 'one@example.org'
+  const save = (data, user = owner) => serve(request('/api/agenda', 'PUT', data), env, user, false, true)
+  const path = '/api/studies'
+  const a = await (
+    await serve(request(path, 'POST', { ...study, joint: true }), env, owner, false, true)
+  ).json()
+  const b = await (await api(path, 'POST', study)).json()
+  const before = await state()
+  assert.deepEqual(before.agenda, [])
+  const items = [
+    { studyId: a.id, focus: true, reason: '<!-- lang:es -->\nEnsayo\n<!-- lang:de -->\nVersuch' },
+    { studyId: b.id, focus: false, reason: '' },
+  ]
+  const body = { revision: 0, items, author: 'untrusted@example.org' }
+  assert.equal((await worker.fetch(request('/api/agenda', 'PUT', body), env)).status, 401)
+  assert.equal(
+    (await api('/api/agenda', 'PUT', body, { Origin: 'https://other.example.org' })).status,
+    403,
+  )
+  assert.deepEqual((await state()).agenda, [])
+  const first = await save(body)
+  assert.equal(first.status, 200)
+  assert.match(first.headers.get('Cache-Control'), /private, no-store/)
+  const row = await first.json()
+  assert.ok(Number.isFinite(Date.parse(row.createdAt)))
+  assert.deepEqual(
+    { ...row, items: JSON.parse(row.items) },
+    {
+      id: 1,
+      revision: 1,
+      items,
+      author: owner,
+      createdAt: row.createdAt,
+    },
+  )
+  assert.deepEqual(await state(), { ...before, agenda: [row] })
+  assert.equal((await save(body)).status, 409)
+  const edits = [[items[1], { ...items[0], focus: false }], [items[0]]]
+  const attempts = await Promise.all(
+    edits.map((items, i) => save({ revision: 1, items }, i ? 'two@example.org' : owner)),
+  )
+  assert.deepEqual(attempts.map((r) => r.status).sort(), [200, 409])
+  const winner = attempts.findIndex((r) => r.status === 200)
+  const saved = await attempts[winner].json()
+  assert.equal(saved.author, winner ? 'two@example.org' : owner)
+  assert.equal(saved.revision, 2)
+  assert.deepEqual(JSON.parse(saved.items), edits[winner])
+  assert.deepEqual(await state(), { ...before, agenda: [saved] })
+  const cleared = await (await save({ revision: 2, items: [] })).json()
+  assert.equal(cleared.revision, 3)
+  assert.equal(cleared.items, '[]')
+  assert.deepEqual(await state(), { ...before, agenda: [cleared] })
+  assert.equal((await save(body)).status, 409)
+})
+
+test('priorities reject malformed items, re-used studies, misplaced focus and unsupported revisions', async (t) => {
+  const { api, state } = fixtures(t)
+  const { id: studyId } = await (await api('/api/studies', 'POST', study)).json()
+  const { id: otherId } = await (await api('/api/studies', 'POST', study)).json()
+  const row = { studyId, reason: '', focus: false }
+  const put = (items, revision = 0) => api('/api/agenda', 'PUT', { items, revision })
+  for (const revision of [-1, 0.5, '1', null, Number.MAX_SAFE_INTEGER])
+    assert.equal((await put([], revision)).status, 400)
+  assert.equal((await api('/api/agenda', 'PUT', { items: [] })).status, 400)
+  for (const items of [
+    {},
+    null,
+    JSON.stringify([row]),
+    [null],
+    [row, row],
+    [row, { ...row, studyId: otherId, focus: true }],
+    [{ ...row, studyId: 'invalid/id' }],
+    [{ ...row, studyId: 'x'.repeat(65) }],
+    [{ ...row, reason: 'x'.repeat(1001) }],
+    [{ ...row, reason: ' Leading whitespace' }],
+    [{ ...row, reason: '\u0000' }],
+    [{ ...row, reason: '\ud800' }],
+    [{ ...row, reason: 10 }],
+    [{ ...row, focus: 1 }],
+    [{ studyId, focus: true }],
+    [{ ...row, extra: 'unexpected' }],
+  ])
+    assert.equal((await put(items)).status, 400)
+  assert.equal((await put([{ ...row, reason: 'x'.repeat(400000) }])).status, 413)
+  assert.deepEqual((await state()).agenda, [])
+  assert.equal((await put([{ ...row, reason: 'x'.repeat(1000) }])).status, 200)
+})
+
+test('priorities track pending ideas across revisions and reject completed ideas on the next save', async (t) => {
+  const { api, state, env } = fixtures(t)
+  const { id } = await (await api('/api/studies', 'POST', { ...study, status: 'active' })).json()
+  const row = { studyId: id, reason: '', focus: false }
+  const save = (items, revision = 0) => api('/api/agenda', 'PUT', { items, revision })
+  const edit = (revision, status) => api('/api/studies/' + id, 'PUT', { ...study, status, revision })
+  const post = (revision, kind) =>
+    api('/api/entries', 'POST', { studyId: id, body: 'Test', title: 'Test', revision, kind })
+  assert.equal((await save([row])).status, 409)
+  assert.equal((await post(1, 'experiment')).status, 201)
+  assert.equal((await edit(1, 'idea')).status, 200)
+  assert.equal((await post(2, 'hypothesis')).status, 201)
+  assert.equal((await edit(2, 'active')).status, 200)
+  const saved = await (await save([row])).json()
+  assert.equal(saved.revision, 1)
+  assert.equal((await save([row, { ...row, studyId: 'missing' }], 1)).status, 409)
+  assert.equal((await post(3, 'experiment')).status, 201)
+  assert.equal((await edit(3, 'idea')).status, 200)
+  assert.equal((await save([row], 1)).status, 409)
+  assert.deepEqual((await state()).agenda, [saved])
+  assert.equal((await save([], 1)).status, 200)
+  // Legacy records compare the entry's date against the earliest idea revision.
+  const other = await (await api('/api/studies', 'POST', study)).json()
+  const item = { ...row, studyId: other.id }
+  const insert = env.DB.prepare(
+    "INSERT INTO entries (id,studyId,title,body,kind,verdict,author,createdAt) VALUES (?,?,'T','T','finding','observation','a@example.org',?)",
+  )
+  insert.bind('old', other.id, '2000-01-01T00:00:00.000Z').run()
+  assert.equal((await save([item], 2)).status, 200)
+  insert.bind('same', other.id, other.updatedAt).run()
+  assert.equal((await save([item], 3)).status, 409)
 })
