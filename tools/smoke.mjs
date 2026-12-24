@@ -276,6 +276,37 @@ try {
   const otherTitle = title + ' · control'
   const otherIdea = page.locator('.idea-row').filter({ hasText: otherTitle })
   await pendingLink.click()
+  assert.match(await pendingLink.textContent(), /^Ideas/)
+  assert.equal(await page.locator('.breadcrumb b').textContent(), 'Ideas')
+  const filter = page.locator('.idea-filters input')
+  await filter.fill('ejemplo')
+  const oldUrl = page.url()
+  await button('DOFT.space')
+  const sites = page.locator('dialog .site-links a')
+  assert.equal(await sites.count(), 8)
+  for (const link of await sites.all()) {
+    assert.equal(new URL(await link.getAttribute('href')).origin, 'https://doft.space')
+    assert.equal(await link.getAttribute('target'), '_blank')
+    assert.equal(await link.getAttribute('rel'), 'noopener noreferrer')
+  }
+  // Exercise a real new tab without contacting the public site during tests.
+  const external = 'https://doft.space/**'
+  await page
+    .context()
+    .route(external, (route) => route.fulfill({ contentType: 'text/html', body: '<title>Test</title>' }))
+  const [siteTab] = await Promise.all([
+    page.context().waitForEvent('page', { timeout: 6000 }),
+    sites.filter({ hasText: 'Visor' }).click(),
+  ])
+  await siteTab.waitForURL('https://doft.space/lab/caldo3d/', { timeout: 6000 })
+  assert.ok(await siteTab.evaluate(() => window.opener === null && document.referrer === ''))
+  await siteTab.close()
+  await page.context().unroute(external)
+  await page.waitForSelector('dialog', { state: 'detached' })
+  assert.equal(page.url(), oldUrl)
+  assert.equal(await filter.inputValue(), 'ejemplo')
+  await filter.fill('')
+  console.log('OK · Ideas y referencias públicas en otra pestaña sin perder el filtro')
   await button('Nueva idea')
   await fill(otherTitle, '¿Se registra el control sintético?')
   await submit()
@@ -379,6 +410,7 @@ try {
   console.log('OK · cancelar, ordenar, guardar y conservar el motivo sin heredar el foco al terminar')
   await click('.idea-filters a[href="#/pending/done"]')
   await page.getByRole('heading', { name: 'Ideas realizadas' }).waitFor()
+  assert.equal(await page.locator('.breadcrumb b').textContent(), 'Ideas')
   await idea.locator('.idea-work').filter({ hasText: 'Experimento' }).waitFor()
   const archive = new ZipWriter(new Uint8ArrayWriter())
   const code = '# test\nprint(10)\n'

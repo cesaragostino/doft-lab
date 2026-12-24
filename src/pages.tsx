@@ -55,7 +55,7 @@ export const labels = {
     return t('Estudios', 'Studies', 'Studien')
   },
   get pending() {
-    return t('Pendientes', 'Pending ideas', 'Offene Ideen')
+    return t('Ideas', 'Ideas', 'Ideen')
   },
   get journal() {
     return t('Bitácora', 'Journal', 'Laborbuch')

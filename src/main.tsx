@@ -9,6 +9,7 @@ import {
   NotebookText,
   Lightbulb,
   Files,
+  Globe,
   HardDriveDownload,
   Settings2,
   ChevronRight,
@@ -264,6 +265,11 @@ function App() {
           )}
         </div>
         <div className="railbottom">
+          <button className="site-trigger" aria-haspopup="dialog" onClick={() => show({ mode: 'site' })}>
+            <Globe />
+            DOFT.space
+            <ChevronRight />
+          </button>
           <button onClick={() => show({ mode: 'export' })}>
             <HardDriveDownload />
             {t('Exportar', 'Export', 'Exportieren')}

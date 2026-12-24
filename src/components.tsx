@@ -48,6 +48,7 @@ import {
   duration,
   inProgress,
 } from './data'
+import { PublicLinks } from './PublicLinks'
 import type { RecordLabels } from '../record-labels'
 import type { StudyProgress } from './studyTree'
 import type { Attachment, Entry, State, Study } from '../shared'
@@ -186,7 +187,7 @@ export type Panel =
   | { mode: 'upload'; study?: Study }
   | { mode: 'history' | 'approve'; study: Study }
   | { mode: 'image'; file: Attachment }
-  | { mode: 'search' | 'export' | 'settings' }
+  | { mode: 'search' | 'export' | 'settings' | 'site' }
 export type Lab = RecordLabels & {
   data: State
   today: string
@@ -531,6 +532,13 @@ export function EntryArticle({ lab, entry: e, close }: { lab: Lab; entry: Entry;
 }
 export function ViewPanel({ lab, panel, close }: { lab: Lab; panel: Panel; close: () => void }) {
   const d = lab.data
+  if (panel.mode === 'site') {
+    return (
+      <Modal title="DOFT.space" close={close}>
+        <PublicLinks close={close} />
+      </Modal>
+    )
+  }
   if (panel.mode === 'read') {
     const e = panel.entry
     return (

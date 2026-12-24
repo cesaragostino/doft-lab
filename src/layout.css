@@ -633,3 +633,43 @@ summary {
 .prose ol + h2 {
   margin-top: 24px;
 }
+
+.railbottom .site-trigger svg:last-child {
+  margin-left: auto;
+  width: 14px;
+}
+.site-links {
+  padding: 6px 14px 18px;
+}
+.site-links h3 {
+  margin: 14px 10px 5px;
+  color: var(--soft);
+}
+.site-links a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  min-height: 44px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 540;
+}
+.site-links a:hover,
+.site-links a:focus-visible {
+  background: var(--light);
+  color: var(--accent);
+}
+.site-links svg {
+  color: var(--accent);
+}
+.site-links a small {
+  font-size: 10px;
+  margin-left: auto;
+}
+.site-links > small {
+  display: block;
+  border-top: 1px solid var(--edge);
+  margin: 10px 10px 0;
+  padding-top: 14px;
+}
