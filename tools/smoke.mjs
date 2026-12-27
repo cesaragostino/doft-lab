@@ -751,6 +751,74 @@ try {
   await page.getByText('This test is unavailable.').waitFor()
   assert.deepEqual(failures, [])
   console.log('OK · conversaciones recientes, búsqueda y revisión limitada en móvil con borrador')
+
+  await page.unroute('**/api/state')
+  const reading = {
+    studyId: 'shared',
+    revision: 1,
+    entries: [
+      {
+        id: 'article',
+        title: 'Test',
+        kind: 'finding',
+        body: [
+          '<!-- lang:es -->',
+          '# Prueba',
+          '<!-- lang:de -->',
+          '# Messung',
+          '[Tabelle](#/journal/table) [Intern](#/journal/other) [Liste](#/sources/shared)',
+          '[CSV](/api/files/rows) [Privat](/api/files/other) ![Bild](/api/files/missing)',
+        ].join('\n\n'),
+      },
+      { id: 'table', title: 'Details', kind: 'note', body: '# Tabelle\n\nA | B\n--- | ---\n1 | 2' },
+    ],
+    files: [
+      { id: 'package', name: 'results.zip', size: 512 },
+      { id: 'rows', name: 'table.csv', size: 10 },
+    ],
+  }
+  const readOnly = {
+    user: 'reader@example.org',
+    reviewer: true,
+    local: false,
+    collaboration: false,
+    studies: [],
+    entries: [],
+    discussions: [],
+    files: [],
+    approvals: [],
+    history: [],
+    sources: [],
+    sourceLinks: [],
+    assessments: [],
+    agenda: [],
+    development: [],
+    readings: [reading],
+  }
+  await page.route('**/api/state', (r) => r.fulfill({ json: readOnly }))
+  await page.goto('http://127.0.0.1:8791/#/home')
+  await page.reload()
+  await page.locator('.reading-nav').waitFor()
+  await button('Deutsch')
+  const article = page.locator('.reading-article .prose')
+  await article.getByRole('heading', { name: 'Messung' }).waitFor()
+  assert.deepEqual(
+    await article.locator('a').evaluateAll((links) => links.map((link) => link.getAttribute('href'))),
+    ['#/journal/table', '/api/files/rows'],
+  )
+  assert.equal(await article.locator('img').count(), 0)
+  assert.equal(await page.locator('.review-tests, .rail, textarea, .approvals, .tabs').count(), 0)
+  assert.equal(await page.locator('.reading-zip[download]').getAttribute('href'), '/api/files/package')
+  await click('.reading-files summary')
+  assert.equal(await page.locator('.reading-files a[download]').count(), 1)
+  await article.getByText('Tabelle', { exact: true }).click()
+  await page.locator('.reading-nav a[aria-current=page][href="#/journal/table"]').waitFor()
+  await article.locator('table').waitFor()
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+  await page.goto('http://127.0.0.1:8791/#/journal/other')
+  await page.getByRole('status').filter({ hasText: 'nicht verfügbar' }).waitFor()
+  assert.deepEqual(failures, [])
+  console.log('OK · lectura privada, traducciones, descargas permitidas y enlaces fuera de alcance')
 } catch (e) {
   await page.screenshot({ path: 'test-results/smoke-error.png' })
   console.error(failures, await page.locator('[role=alert]').allTextContents())

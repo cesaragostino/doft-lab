@@ -30,6 +30,7 @@ import type {
   DevelopmentRow,
   DiscussionPost,
   Entry,
+  SharedReading,
   State,
   Study,
 } from '../shared.ts'
@@ -230,10 +231,73 @@ async function state(env: LabEnv, user: string, local: boolean, collaboration: b
   })
 }
 
-// Fetch only the assigned experiments. Never send the main state or the label
-// catalog to a reviewer, including when a study has changed since a trial.
-async function reviewerState(db: D1Database, user: string, trials: readonly string[]) {
-  const ids = JSON.stringify(trials)
+export type ReadingGrant = {
+  studyId: string
+  revision: number
+  entries: string[]
+  files: string[]
+}
+
+type ReviewAccess = { trials: readonly string[]; packages: readonly ReadingGrant[] }
+
+// Entries are immutable and carry a revision. Files have only a study and an
+// immutable ID. Never infer a file grant from links or the current study.
+async function sharedReadings(
+  db: D1Database,
+  packages: readonly ReadingGrant[],
+): Promise<SharedReading[]> {
+  if (!packages.length) return []
+  const grants = JSON.stringify(packages)
+  const [texts, attachments] = await db.batch([
+    db
+      .prepare(
+        `
+      SELECT p.key AS packet, e.id, e.title, e.kind, e.body
+      FROM json_each(?) p, json_each(p.value, '$.entries') item
+      JOIN entries e ON e.id=item.value AND e.studyId=json_extract(p.value, '$.studyId')
+      WHERE e.revision=json_extract(p.value, '$.revision') AND e.kind IN ('finding','note')
+      ORDER BY p.key, item.key
+    `,
+      )
+      .bind(grants),
+    db
+      .prepare(
+        `
+      SELECT p.key AS packet, f.id, f.name, f.size
+      FROM json_each(?) p, json_each(p.value, '$.files') item
+      JOIN files f ON f.id=item.value AND f.studyId=json_extract(p.value, '$.studyId')
+      ORDER BY p.key, item.key
+    `,
+      )
+      .bind(grants),
+  ])
+  const readings: SharedReading[] = packages.map(({ studyId, revision }) => ({
+    studyId,
+    revision,
+    entries: [],
+    files: [],
+  }))
+  for (const { packet, id, title, kind, body } of texts.results as (SharedReading['entries'][number] & {
+    packet: number
+  })[]) {
+    readings[packet].entries.push({ id, title, kind, body })
+  }
+  for (const { packet, id, name, size } of attachments.results as (SharedReading['files'][number] & {
+    packet: number
+  })[]) {
+    readings[packet].files.push({ id, name, size })
+  }
+  // Reject the entire package if any item has disappeared or changed scope.
+  return readings.filter(
+    (reading, i) =>
+      reading.entries.length === packages[i].entries.length &&
+      reading.files.length === packages[i].files.length,
+  )
+}
+
+// Never return current study content, editorial metadata or private catalogs.
+async function reviewerState(db: D1Database, user: string, access: ReviewAccess) {
+  const ids = JSON.stringify(access.trials)
   const allowed = "e.kind='experiment' AND e.id IN (SELECT value FROM json_each(?))"
   const [results, posts] = await db.batch([
     db
@@ -281,6 +345,7 @@ async function reviewerState(db: D1Database, user: string, trials: readonly stri
   return json({
     user,
     reviewer: true,
+    ...(access.packages.length ? { readings: await sharedReadings(db, access.packages) } : {}),
     local: false,
     collaboration: false,
     studies,
@@ -733,7 +798,7 @@ export async function serve(
   user: string,
   local: boolean,
   collaboration = false,
-  reviewTrials?: readonly string[],
+  review?: ReviewAccess,
 ): Promise<Response> {
   const url = new URL(request.url)
   const path = url.pathname
@@ -743,21 +808,27 @@ export async function serve(
       return failure(403, 'Origen no permitido.')
     }
     if (path !== '/api' && !path.startsWith('/api/')) {
-      if (reviewTrials && method !== 'GET') return failure(403, 'Acceso no permitido.')
+      if (review && method !== 'GET') return failure(403, 'Acceso no permitido.')
       const asset = await env.ASSETS.fetch(request)
       const response = new Response(asset.body, asset)
       for (const [key, value] of Object.entries(headers)) response.headers.set(key, value)
       return response
     }
     if (method === 'GET' && path === '/api/glossary')
-      return await presentation(env, 'glossary', !!reviewTrials)
+      return await presentation(env, 'glossary', !!review)
     // Explicit allowlist so new editor routes remain private by default.
-    if (reviewTrials) {
+    if (review) {
       if (method === 'GET' && path === '/api/labels') return Response.json([], { headers })
-      if (method === 'GET' && path === '/api/state')
-        return await reviewerState(env.DB, user, reviewTrials)
-      if (method === 'POST' && path === '/api/discussions')
-        return await addDiscussion(request, env.DB, user, reviewTrials)
+      if (method === 'GET' && path === '/api/state') return await reviewerState(env.DB, user, review)
+      if (method === 'POST' && path === '/api/discussions' && review.trials.length)
+        return await addDiscussion(request, env.DB, user, review.trials)
+      const file = path.match(/^\/api\/files\/([\w-]+)$/)
+      if (method === 'GET' && file) {
+        const id = file[1]
+        const candidates = review.packages.filter((p) => p.files.includes(id))
+        const readings = await sharedReadings(env.DB, candidates)
+        if (readings.some((r) => r.files.some((f) => f.id === id))) return await download(env, id)
+      }
       return failure(403, 'Acceso no permitido.')
     }
     if (method === 'GET' && path === '/api/labels') return await presentation(env, 'labels')

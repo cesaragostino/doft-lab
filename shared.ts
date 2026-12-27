@@ -83,6 +83,12 @@ export interface Attachment {
   author: string
   createdAt: string
 }
+export type SharedReading = {
+  studyId: string
+  revision: number
+  entries: Pick<Entry, 'id' | 'title' | 'kind' | 'body'>[]
+  files: Pick<Attachment, 'id' | 'name' | 'size'>[]
+}
 export interface Approval {
   studyId: string
   revision: number
@@ -115,6 +121,7 @@ export interface State extends Evidence {
   local: boolean
   collaboration: boolean
   reviewer?: boolean
+  readings?: SharedReading[]
   studies: Study[]
   entries: Entry[]
   discussions: DiscussionPost[]

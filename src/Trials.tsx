@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { BookOpenText, ChevronDown, FlaskConical, Lock, MessagesSquare, Link2 } from 'lucide-react'
 import type { Entry, Study } from '../shared'
 import { LanguagePicker, TrialContent, type Lab } from './components'
+import { Readings } from './Readings'
 import { author, relative, date, kindName, localizedMarkdown, t, trialLabel } from './data'
 
 type Props = { lab: Lab; study: Study; item?: string }
@@ -175,8 +176,15 @@ export function Trials({ lab, study, item }: Props) {
   )
 }
 
-// Reviewers receive only the explicitly shared tests and their discussions.
-export function ReviewDesk({ lab, item }: { lab: Lab; item?: string }) {
+// Reading grants are independent of the experiments open to discussion.
+export function ReviewDesk({ lab, item, showTests }: { lab: Lab; item?: string; showTests: boolean }) {
+  const packages = lab.data.readings?.filter((pack) => pack.entries.length) ?? []
+  const hasReadings = packages.length > 0
+  const hasTests = lab.data.entries.length > 0
+  const test = lab.data.entries.some((e) => e.id === item)
+  const document = packages.some((pack) => pack.entries.some((e) => e.id === item))
+  const viewTests = !hasReadings || (hasTests && (test || showTests))
+  const title = t('Pruebas compartidas', 'Shared tests', 'Geteilte Tests')
   return (
     <div className="review-desk">
       <header>
@@ -194,35 +202,59 @@ export function ReviewDesk({ lab, item }: { lab: Lab; item?: string }) {
           <Lock size={15} />
           {t('Revisión privada', 'Private review', 'Private Begutachtung')} · {author(lab.data.user)}
         </div>
-        <h1>{t('Pruebas compartidas', 'Shared tests', 'Geteilte Tests')}</h1>
-        <p>
-          {t(
-            'Podés leer y comentar las pruebas seleccionadas. Las respuestas quedan junto a cada prueba.',
-            'You can read and discuss selected tests. Replies stay with each test.',
-            'Du kannst die ausgewählten Tests lesen und kommentieren. Antworten bleiben beim jeweiligen Test.',
-          )}
-        </p>
-        {item && !lab.data.entries.some((e) => e.id === item) && (
+        {hasReadings && hasTests && (
+          <nav className="review-sections">
+            <a href="#/home" aria-current={!viewTests ? 'page' : undefined}>
+              {t('Lecturas', 'Reading', 'Lesestoff')}
+            </a>
+            <a href="#/trials" aria-current={viewTests ? 'page' : undefined}>
+              {title}
+            </a>
+          </nav>
+        )}
+        {hasReadings && item && !test && !document && (
           <p role="status">
             {t(
-              'Esta prueba no está disponible.',
-              'This test is unavailable.',
-              'Dieser Test ist nicht verfügbar.',
+              'El contenido solicitado no está disponible.',
+              'The requested content is unavailable.',
+              'Der angeforderte Inhalt ist nicht verfügbar.',
             )}
           </p>
         )}
-        {!item && !lab.data.studies.length && (
-          <p role="status">
-            {t(
-              'Todavía no hay pruebas compartidas.',
-              'No tests shared yet.',
-              'Noch keine Tests geteilt.',
+        {!viewTests && <Readings packages={packages} item={item} />}
+        {(!hasReadings || hasTests) && (
+          <div className="review-tests" hidden={!viewTests}>
+            <h1>{title}</h1>
+            <p>
+              {t(
+                'Podés leer y comentar las pruebas seleccionadas. Las respuestas quedan junto a cada prueba.',
+                'You can read and discuss selected tests. Replies stay with each test.',
+                'Du kannst die ausgewählten Tests lesen und kommentieren. Antworten bleiben beim jeweiligen Test.',
+              )}
+            </p>
+            {!hasReadings && item && !test && (
+              <p role="status">
+                {t(
+                  'Esta prueba no está disponible.',
+                  'This test is unavailable.',
+                  'Dieser Test ist nicht verfügbar.',
+                )}
+              </p>
             )}
-          </p>
+            {!item && !lab.data.studies.length && (
+              <p role="status">
+                {t(
+                  'Todavía no hay pruebas compartidas.',
+                  'No tests shared yet.',
+                  'Noch keine Tests geteilt.',
+                )}
+              </p>
+            )}
+            {lab.data.studies.map((study) => (
+              <Trials key={study.id} lab={lab} study={study} item={test ? item : undefined} />
+            ))}
+          </div>
         )}
-        {lab.data.studies.map((study) => (
-          <Trials key={study.id} lab={lab} study={study} item={item} />
-        ))}
       </main>
     </div>
   )

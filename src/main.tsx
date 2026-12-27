@@ -46,8 +46,8 @@ import { Editor } from './Form'
 import { Overview, Collection, Details, PendingIdeas, type Page, labels } from './pages'
 import {
   t,
-  trialsName,
   language,
+  changeLanguage,
   subscribeLanguage,
   errorMessage,
   author,
@@ -100,6 +100,13 @@ function App() {
     const id = ++loadRef.current
     const result = await request<State>('state')
     if (id === loadRef.current) {
+      // Open shared readings in German for a German browser on its first visit.
+      if (
+        result.readings?.length &&
+        !localStorage.getItem('lab.lang') &&
+        /^de(-|$)/i.test(navigator.language)
+      )
+        changeLanguage('de')
       setData(result)
       setError('')
     }
@@ -219,7 +226,9 @@ function App() {
     return (
       <div className="review-desk">
         <header>
-          <a href="#/home">DOFT Lab · {trialsName()}</a>
+          <a className="link" href="#/home">
+            {t('Volver a DOFT Lab', 'Back to DOFT Lab', 'Zurück zu DOFT Lab')}
+          </a>
           <LanguagePicker />
         </header>
         <main>{glossary}</main>
@@ -227,7 +236,11 @@ function App() {
     )
   if (data.reviewer)
     return (
-      <ReviewDesk lab={lab} item={section === 'journal' ? id : tab === 'trials' ? item : undefined} />
+      <ReviewDesk
+        lab={lab}
+        showTests={section === 'trials' || tab === 'trials'}
+        item={section === 'journal' ? id : tab === 'trials' ? item : undefined}
+      />
     )
   const pins = pinned.map((id) => studies.find((s) => s.id === id)).filter((s) => !!s)
   const mode = demo

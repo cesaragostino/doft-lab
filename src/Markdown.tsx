@@ -1,3 +1,4 @@
+import type { SharedReading } from '../shared'
 import { markdownEdition, languages, language, t } from './data'
 import remarkGfm from 'remark-gfm'
 import Markdown from 'react-markdown'
@@ -5,7 +6,22 @@ import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
 
-export default function Text({ value, restricted }: { value: string; restricted?: boolean }) {
+export default function Text({
+  value,
+  restricted,
+  reading,
+}: {
+  value: string
+  restricted?: boolean
+  reading?: SharedReading
+}) {
+  const canRead = (href: string) =>
+    reading
+      ? reading.entries.some((entry) => href === '#/journal/' + entry.id)
+      : !restricted && /^#\/(?:journal|sources|umf|study|repo)\/[\w-]+$/.test(href)
+  const canDownload = (href: string) =>
+    /^\/api\/files\/[\w-]+$/.test(href) &&
+    (reading ? reading.files.some((file) => href === '/api/files/' + file.id) : !restricted)
   const edition = markdownEdition(value)
   return (
     <div className="prose" lang={edition.lang}>
@@ -20,11 +36,9 @@ export default function Text({ value, restricted }: { value: string; restricted?
         rehypePlugins={[[rehypeKatex, { trust: false, maxExpand: 500, maxSize: 12 }]]}
         components={{
           a: ({ children, href }) =>
-            !restricted && href && /^#\/(?:journal|sources|umf|study|repo)\/[\w-]+$/.test(href) ? (
+            href && canRead(href) ? (
               <a href={href}>{children}</a>
-            ) : href &&
-              (!restricted || !href.startsWith('/api/')) &&
-              /^(https?:\/\/|\/api\/files\/[\w-]+$)/.test(href) ? (
+            ) : href && (/^https?:\/\//.test(href) || canDownload(href)) ? (
               <a href={href} target="_blank" rel="noopener noreferrer">
                 {children}
               </a>
@@ -32,7 +46,7 @@ export default function Text({ value, restricted }: { value: string; restricted?
               <>{children}</>
             ),
           img: ({ alt, src }) =>
-            !restricted && src && typeof src === 'string' && /^\/api\/files\/[\w-]+$/.test(src) ? (
+            src && typeof src === 'string' && canDownload(src) ? (
               <img alt={alt || ''} src={src} />
             ) : (
               <>{alt}</>

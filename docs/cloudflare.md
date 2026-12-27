@@ -26,6 +26,18 @@ El plan gratuito de [Workers](https://developers.cloudflare.com/workers/platform
 
 El Worker valida firma, emisor, audiencia y cuenta. Una solicitud que llega al Worker sin credencial válida recibe 401. Una cuenta personal válida excluida de la lista recibe 403. Access puede interceptar la solicitud antes y mostrar el inicio de sesión.
 
+## Lectura de documentos y archivos seleccionados
+
+El secreto opcional `READER_PACKAGES` permite leer documentos y descargar adjuntos elegidos expresamente. Cada dirección exacta recibe una lista de paquetes. Este ejemplo es ficticio.
+
+```json
+{"reader@example.org":[{"studyId":"demo","revision":1,"entries":["article","table"],"files":["figure","package"]}]}
+```
+
+Usá la revisión a la que pertenecen las entradas, disponible en la copia privada de registros. Puede diferir de la revisión actual del estudio o del número editorial del documento. Cada paquete reúne al menos una nota o un hallazgo y una lista de archivos del mismo estudio. La lista de archivos puede quedar vacía. Verificá también el contenido interno de los ZIP. El primer documento abre la lectura. Se comparten todas las traducciones incluidas en el texto de cada entrada y el glosario general. Una referencia ausente, de otro estudio o de otra revisión impide presentar ese paquete completo. Los enlaces en el texto no conceden permisos adicionales.
+
+La lectura no permite editar, aprobar, exportar el espacio ni comentar. Para habilitar discusiones sobre experimentos concretos, asigná además a esa dirección las pruebas correspondientes en `REVIEWER_TRIALS`. Las cuentas externas no pueden figurar en `ALLOWED_EMAILS`. Aplicá la regla de entrada a la aplicación específica en Cloudflare Access. Conservá estos secretos fuera del control de versiones y revisá por separado los dos permisos al quitar un acceso.
+
 ## Revisión de pruebas seleccionadas
 
 El secreto opcional `REVIEWER_TRIALS` asigna a cada revisor una lista explícita de identificadores de experimentos. Sin este secreto nadie tiene el rol de revisión. Para compartir una prueba, abrí su enlace y tomá el identificador que sigue a `#/journal/`. Una configuración ficticia se vería así.
@@ -36,13 +48,13 @@ El secreto opcional `REVIEWER_TRIALS` asigna a cada revisor una lista explícita
 
 Guardá la configuración fuera del repositorio y permití ese correo exacto en Cloudflare Access. Reservá `ALLOWED_EMAILS` para quienes pueden editar todo el espacio. Una dirección en ambos roles o una configuración inválida bloquea el acceso hasta corregirla.
 
-Antes de dar acceso, revisá el texto completo, las referencias y el hilo. La vista comparte el título del estudio, las pruebas elegidas y sus mensajes anteriores y futuros, incluidas las identidades de los autores. Los revisores pueden responder y comentar. También se ven los términos generales habilitados para revisión. Quedan fuera los adjuntos, el catálogo de fuentes, las etiquetas privadas, los demás registros, los permisos de edición, las aprobaciones y la exportación. Al registrar un nuevo experimento hay que elegir expresamente si se comparte.
+Antes de dar acceso, revisá el texto completo, las referencias y el hilo. La vista comparte el título del estudio, las pruebas elegidas y sus mensajes anteriores y futuros, incluidas las identidades de los autores. Los revisores pueden responder y comentar. También se ven los términos generales habilitados para revisión. De la autorización para comentar quedan fuera los adjuntos, el catálogo de fuentes, las etiquetas privadas, los demás registros, los permisos de edición, las aprobaciones y la exportación. Al registrar un nuevo experimento hay que elegir expresamente si se comparte.
 
 ## Catálogos de lectura
 
 Guardá los catálogos opcionales en el almacenamiento privado de adjuntos. Respaldalos por separado del ZIP y mantenelos fuera de Git y de los archivos públicos. Ambos se consultan con los permisos de la sesión y admiten hasta 512 KiB por catálogo.
 
-- `presentation/glossary.json` acepta hasta 300 términos. Cada término incluye un identificador estable, un grupo y el nombre y la definición en cada idioma. Usá los grupos `model`, `methods`, `measures`, `reading` o `history` (fechas). Los enlaces internos tienen el formato `#/glossary/interval`. Solo marcá `review` como verdadero si **todos** los revisores pueden leer las tres versiones y las palabras clave. Un valor ausente deja el término para los editores.
+- `presentation/glossary.json` acepta hasta 300 términos. Cada término incluye un identificador estable, un grupo y el nombre y la definición en cada idioma. Usá los grupos `model`, `methods`, `measures`, `reading` o `history` (fechas). Los enlaces internos tienen el formato `#/glossary/interval`. Solo marcá `review` como verdadero si **todos** los lectores y revisores pueden leer las tres versiones y las palabras clave. Un valor ausente deja el término para los editores.
 - `presentation/labels.json` permite aclarar un nombre de fuente o un método mediante `sourceName` o `sourceMethod`. La clave `original` es el resultado de `JSON.stringify([id, textoOriginal])`. Para una aclaración de lectura en una entrada inmutable, usá `readingNote` y su identificador. Los archivos descargados conservan los datos originales.
 
 Ejemplo ficticio de glosario para editores

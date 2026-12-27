@@ -327,6 +327,191 @@ test('reviewers only read and discuss their assigned trials, without editorial p
   assert.equal((await guest(path, 'POST', data)).status, 403)
 })
 
+test('reader package configuration rejects ambiguous, broad or overlapping grants', async (t) => {
+  const { request, env } = fixtures(t)
+  const grant = { studyId: 'a', revision: 1, entries: ['b'], files: [] }
+  const list = JSON.stringify([grant])
+  for (const invalid of [
+    '',
+    '{',
+    'null',
+    '[]',
+    'false',
+    '{"guest@example.org":[]}',
+    '{"guest@example.org":[null]}',
+    '{"guest@example.org":' + list + ',"guest@example.org":' + list + '}',
+    '{"guest@example.org":' + list + ',"GUEST@example.org":' + list + '}',
+    '{"guest@example.org":' + list.replace('"revision":1', '"revision":1,"revision":2') + '}',
+    '{"guest@example.org":' + JSON.stringify([grant, grant]) + '}',
+    '{"ONE@example.org":' + list + '}',
+    '{"*@example.org":' + list + '}',
+    ...[
+      { studyId: '*' },
+      { studyId: '../a' },
+      { revision: '1' },
+      { revision: 0 },
+      { revision: 1.1 },
+      { entries: [] },
+      { entries: ['e', 'e'] },
+      { entries: ['*'] },
+      { files: undefined },
+      { files: ['f', 'f'] },
+      { files: ['*'] },
+      { files: 'file' },
+      { files: [1] },
+      { all: true },
+    ].map((change) => JSON.stringify({ 'guest@example.org': [{ ...grant, ...change }] })),
+  ]) {
+    env.READER_PACKAGES = invalid
+    assert.equal((await worker.fetch(request('/api/state'), env)).status, 503)
+  }
+})
+
+test('readers get only explicitly selected historical texts and files, even via direct links', async (t) => {
+  const { env, api, request, stored } = fixtures(t)
+  env.ACCESS_TEAM_DOMAIN = 'reader-test.cloudflareaccess.com'
+  env.ALLOWED_EMAILS = 'one@example.org'
+  const session = await signedRequests(t, request, env)
+  const guest = (...args) => session({ email: 'guest@example.org' }, ...args)
+  const create = async (title) => (await api('/api/studies', 'POST', { ...study, title })).json()
+  const { id: studyId } = await create('Private study title')
+  const { id: otherId } = await create('Another study')
+  const add = async (title, kind = 'note', id = studyId, revision = 1) =>
+    (
+      await api('/api/entries', 'POST', {
+        studyId: id,
+        revision,
+        title,
+        kind,
+        body: 'Text ' + title,
+        verdict: kind === 'finding' ? 'observation' : null,
+      })
+    ).json()
+  const attach = async (name, id = studyId) => {
+    const form = new FormData()
+    form.set('studyId', id)
+    form.set('file', new File([name], name))
+    return (await api('/api/files', 'POST', form)).json()
+  }
+  const finding = await add('Historical finding', 'finding')
+  const first = await attach('first.txt')
+  const note = await add('Historical note')
+  const second = await attach('second.txt')
+  const trial = await add('Experiment', 'experiment')
+  const other = await add('Other', 'note', otherId)
+  const otherFile = await attach('other.txt', otherId)
+  const hidden = await attach('hidden.txt')
+  await add('Unlisted')
+  const path = '/api/studies/' + studyId
+  await api(path + '/approvals', 'POST', { revision: 1 })
+  await api(path, 'PUT', { ...study, revision: 1, title: 'New title' })
+  const recent = await add('New note', 'note', studyId, 2)
+  const grant = { studyId, revision: 1, entries: [note.id, finding.id], files: [second.id, first.id] }
+  const filePath = (f) => '/api/files/' + f.id
+  const share = (packages) => {
+    env.READER_PACKAGES = JSON.stringify({ 'GUEST@example.org': packages })
+  }
+  const post = { entryId: trial.id, body: 'Private discussion' }
+  await api('/api/discussions', 'POST', post)
+  stored.set(
+    'presentation/glossary.json',
+    new Blob([
+      JSON.stringify([
+        { ...glossaryTerm, review: true },
+        { ...glossaryTerm, id: 'secret' },
+      ]),
+    ]),
+  )
+  const baseline = await (await session()).json()
+  share([grant])
+  assert.equal((await worker.fetch(request(filePath(first)), env)).status, 401)
+  assert.equal((await session({ email: 'another@example.org' }, filePath(first))).status, 403)
+  assert.equal((await guest('/')).status, 200)
+  const state = async () => (await guest()).json()
+  const view = await state()
+  assert.equal(view.reviewer, true)
+  assert.equal(view.collaboration, false)
+  assert.deepEqual(view.readings, [
+    {
+      studyId,
+      revision: 1,
+      entries: [note, finding].map(({ id, title, body, kind }) => ({ id, title, body, kind })),
+      files: [second, first].map(({ id, name, size }) => ({ id, name, size })),
+    },
+  ])
+  for (const key of [
+    'studies',
+    'entries',
+    'history',
+    'discussions',
+    'approvals',
+    'agenda',
+    'development',
+    'assessments',
+    'files',
+    'sources',
+    'sourceLinks',
+  ])
+    assert.deepEqual(view[key], [])
+  assert.deepEqual(await (await guest('/api/glossary')).json(), [glossaryTerm])
+  assert.deepEqual(await (await guest('/api/labels')).json(), [])
+  for (const file of [first, second]) {
+    const response = await guest(filePath(file))
+    assert.equal(response.status, 200)
+    assert.match(response.headers.get('Cache-Control'), /no-store/)
+    assert.equal(await response.text(), file.name)
+  }
+  for (const file of [hidden, otherFile]) assert.equal((await guest(filePath(file))).status, 403)
+  for (const [url, method] of [
+    [filePath(first), 'PUT'],
+    ['/api/discussions', 'POST'],
+    ['/api/entries', 'POST'],
+    [path + '/approvals', 'POST'],
+    [path, 'PUT'],
+    ['/api/files', 'POST'],
+  ])
+    assert.equal((await guest(url, method, post)).status, 403)
+  assert.deepEqual(await (await session()).json(), baseline)
+
+  // Invalid scope or a missing item blocks all access to the affected package.
+  const otherGrant = { studyId: otherId, revision: 1, entries: [other.id], files: [] }
+  for (const change of [
+    { revision: 2 },
+    { studyId: otherId },
+    { entries: [note.id, trial.id] },
+    { entries: [note.id, other.id] },
+    { entries: [note.id, recent.id] },
+    { entries: [note.id, 'missing'] },
+    { files: [first.id, 'missing'] },
+    { files: [first.id, otherFile.id] },
+  ]) {
+    share([{ ...grant, ...change }])
+    assert.deepEqual((await state()).readings, [])
+    assert.equal((await guest(filePath(first))).status, 403)
+    assert.equal((await guest(filePath(otherFile))).status, 403)
+  }
+  share([otherGrant, grant])
+  assert.deepEqual(
+    (await state()).readings.map((r) => r.studyId),
+    [otherId, studyId],
+  )
+  assert.equal((await guest(filePath(otherFile))).status, 403)
+
+  // Discussion access remains an independent, revocable grant for a trial.
+  env.REVIEWER_TRIALS = JSON.stringify({ 'guest@example.org': [trial.id] })
+  const both = await state()
+  assert.equal(both.readings.length, 2)
+  assert.deepEqual(both.entries, [trial])
+  assert.equal(both.discussions.length, 1)
+  assert.equal((await guest('/api/discussions', 'POST', { ...post, entryId: note.id })).status, 403)
+  assert.equal((await guest('/api/discussions', 'POST', post)).status, 201)
+  delete env.READER_PACKAGES
+  assert.equal((await state()).readings, undefined)
+  assert.equal((await guest(filePath(first))).status, 403)
+  delete env.REVIEWER_TRIALS
+  assert.equal((await guest()).status, 403)
+})
+
 test('edits are atomic and approvals remain bound to the exact revision', async (t) => {
   const { api, request, env, state } = fixtures(t)
   const created = await (await api('/api/studies', 'POST', { ...study, author: 'someone' })).json()
