@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
-import { archiveColumns, validateRecords } from '../archive-state.ts'
+import { archiveColumns, orderDiscussions, validateRecords } from '../archive-state.ts'
 
 function snapshot() {
   const createdAt = '2024-02-29T11:00:00.000Z'
@@ -35,8 +35,20 @@ function snapshot() {
       },
     ],
     entries: [
-      { ...approval, id: 'e', title: 'Prueba', body: '🔍', kind: 'finding', verdict: 'supported' },
+      {
+        ...approval,
+        id: 'e',
+        title: 'Prueba',
+        body: '🔍',
+        kind: 'finding',
+        verdict: 'supported',
+        trialOutcome: null,
+        trialSummary: null,
+        trialLimit: null,
+        trialSource: null,
+      },
     ],
+    discussions: [],
     approvals: [approval, { ...approval, author: 'b@example.org' }],
     files: [{ studyId, author, createdAt, id: 'f', name: 'Medición.PDF', size: 20 * 1024 * 1024 }],
     sources: [
@@ -79,6 +91,35 @@ function snapshot() {
   }
 }
 
+function withDiscussion() {
+  const data = snapshot()
+  const { createdAt, author } = data.entries[0]
+  data.entries.push({
+    ...data.entries[0],
+    id: 'test',
+    kind: 'experiment',
+    verdict: null,
+    trialOutcome: 'undetected',
+    trialSummary: 'Sin diferencia detectable',
+    trialLimit: 'Primer intervalo',
+    trialSource: 'datos.csv',
+  })
+  const root = {
+    id: 'root',
+    entryId: 'test',
+    parentId: null,
+    body: '¿Qué intervalo?',
+    createdAt,
+    author,
+  }
+  data.discussions.push(
+    { ...root, id: 'reply2', parentId: 'reply', body: 'Gracias' },
+    { ...root, id: 'reply', parentId: 'root', body: 'El primero', author: 'b@example.org' },
+    root,
+  )
+  return data
+}
+
 test('acepta la demo migrada con fechas sin milisegundos y entradas sin versión', () => {
   const db = new DatabaseSync(':memory:')
   try {
@@ -89,6 +130,7 @@ test('acepta la demo migrada con fechas sin milisegundos y entradas sin versión
       'migrations/0003_evidence.sql',
       'migrations/0004_agenda.sql',
       'migrations/0005_development.sql',
+      'migrations/0006_trials.sql',
     ]) {
       db.exec(readFileSync(new URL('../' + file, import.meta.url), 'utf8'))
     }
@@ -96,6 +138,8 @@ test('acepta la demo migrada con fechas sin milisegundos y entradas sin versión
       Object.keys(snapshot()).map((key) => [key, db.prepare('SELECT * FROM ' + key).all()]),
     )
     assert.equal(data.entries[0].revision, null)
+    assert.equal(data.entries[0].trialOutcome, null)
+    assert.deepEqual(data.discussions, [])
     validateRecords(data)
   } finally {
     db.close()
@@ -111,7 +155,7 @@ test('acepta el historial aprobado sin modificar datos y permite nombres de arch
   validateRecords(Object.fromEntries(Object.keys(data).map((key) => [key, []])))
 })
 
-test('exige sólo las diez listas y los campos de la base, sin exponer datos en errores', () => {
+test('exige sólo las once listas y los campos de la base, sin exponer datos en errores', () => {
   for (const value of [null, [], {}, { ...snapshot(), files: {} }, { ...snapshot(), user: 'privado' }]) {
     assert.throws(() => validateRecords(value), Error)
   }
@@ -138,6 +182,13 @@ test('valida tipos, longitudes, fechas de calendario y metadatos de archivos', (
     ['entries', 'kind', ['result']],
     ['entries', 'body', ['x'.repeat(50001), null]],
     ['entries', 'verdict', ['active']],
+    ['entries', 'trialOutcome', ['supported', '']],
+    ['entries', 'trialSummary', ['', false, 'x'.repeat(501)]],
+    ['entries', 'trialLimit', [' ', 'x'.repeat(1001)]],
+    ['entries', 'trialSource', ['x ', 'x'.repeat(301)]],
+    ['discussions', 'parentId', ['', 'a/b', 1]],
+    ['discussions', 'body', [null, '', ' ', 'a ', 'x'.repeat(5001)]],
+    ['discussions', 'author', ['A@example.org', '']],
     ['approvals', 'author', ['', 'a', 'a @b']],
     [
       'files',
@@ -172,7 +223,7 @@ test('valida tipos, longitudes, fechas de calendario y metadatos de archivos', (
     ],
   ]) {
     for (const invalid of badValues) {
-      const data = snapshot()
+      const data = withDiscussion()
       data[table][0][field] = invalid
       assert.throws(() => validateRecords(data), new RegExp('Campo ' + field + ' inválido en ' + table))
     }
@@ -181,19 +232,64 @@ test('valida tipos, longitudes, fechas de calendario y metadatos de archivos', (
 
 test('rechaza claves duplicadas y referencias huérfanas en todas las listas', () => {
   for (const key of Object.keys(snapshot())) {
-    const data = snapshot()
+    const data = withDiscussion()
     data[key].push({ ...data[key][0] })
     assert.throws(() => validateRecords(data), /duplicad|misma cuenta/)
     if (key === 'studies' || key === 'sources' || key === 'agenda') continue
     data[key].pop()
-    if (key === 'assessments') {
+    if (key === 'assessments' || key === 'discussions') {
       data[key][0].entryId = 'otra'
-      assert.throws(() => validateRecords(data), /hallazgo/)
+      assert.throws(() => validateRecords(data), /hallazgo|prueba/)
       continue
     }
     data[key][0][key === 'history' ? 'id' : 'studyId'] = 'otra'
     assert.throws(() => validateRecords(data), /estudio|versión/)
   }
+})
+
+test('sólo los experimentos admiten un resultado de prueba y este requiere resumen y límite', () => {
+  const data = withDiscussion()
+  const trial = data.entries[1]
+  trial.trialSource = null
+  for (const outcome of ['positive', 'negative', 'undetected', 'inconclusive']) {
+    trial.trialOutcome = outcome
+    validateRecords(data)
+  }
+  for (const patch of [
+    { trialSummary: null },
+    { trialLimit: null },
+    { trialOutcome: null },
+    { kind: 'note' },
+  ]) {
+    data.entries[1] = { ...trial, ...patch }
+    assert.throws(() => validateRecords(data), /datos de una prueba/)
+  }
+})
+
+test('conserva hilos desordenados y rechaza ciclos o respuestas fuera de su prueba', () => {
+  const data = withDiscussion()
+  const original = structuredClone(data)
+  validateRecords(data)
+  assert.deepEqual(
+    orderDiscussions(data.discussions).map((p) => p.id),
+    ['root', 'reply', 'reply2'],
+  )
+  assert.deepEqual(data, original)
+  const [child, reply, root] = data.discussions
+  const tied = [root, reply, { ...root, id: 'root2' }, child]
+  assert.deepEqual(orderDiscussions(tied), tied)
+  for (const parent of [root, reply, child]) {
+    root.parentId = parent.id
+    assert.throws(() => validateRecords(data), /ciclo/)
+  }
+  root.parentId = 'missing'
+  assert.throws(() => validateRecords(data), /misma prueba/)
+  root.parentId = null
+  root.entryId = 'e'
+  assert.throws(() => validateRecords(data), /corresponder a una prueba/)
+  data.entries.push({ ...data.entries[1], id: 'another' })
+  root.entryId = 'another'
+  assert.throws(() => validateRecords(data), /misma prueba/)
 })
 
 test('valida la agenda guardada aunque la idea ya tenga un hallazgo o cambie de estado', () => {
@@ -327,7 +423,7 @@ test('cada hallazgo y versión UMF lleva ediciones consecutivas desde uno en cua
   assert.throws(() => validateRecords(data), /ediciones/)
 })
 
-test('las columnas de restauración reproducen las diez listas en SQLite con claves foráneas', () => {
+test('las columnas de restauración reproducen las once listas en SQLite con claves foráneas', () => {
   const db = new DatabaseSync(':memory:')
   try {
     db.exec('PRAGMA foreign_keys = ON')
@@ -337,10 +433,12 @@ test('las columnas de restauración reproducen las diez listas en SQLite con cla
       '0003_evidence.sql',
       '0004_agenda.sql',
       '0005_development.sql',
+      '0006_trials.sql',
     ]) {
       db.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'))
     }
-    const records = snapshot()
+    const records = withDiscussion()
+    records.discussions = orderDiscussions(records.discussions)
     records.studies.push({ ...records.history[0], id: 'next' })
     records.development.push({ ...records.development[0], studyId: 'next', startedOn: null })
     const restored = {}

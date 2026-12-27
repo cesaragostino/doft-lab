@@ -2,9 +2,44 @@ import type { Evidence } from './evidence.ts'
 export const statuses = ['idea', 'active', 'review', 'closed'] as const
 export const kinds = ['note', 'hypothesis', 'experiment', 'finding', 'comment'] as const
 export const verdicts = ['observation', 'supported', 'inconclusive', 'unsupported', 'withdrawn'] as const
+export const trialOutcomes = ['positive', 'negative', 'undetected', 'inconclusive'] as const
+export const trialLimits = { trialSummary: 500, trialLimit: 1000, trialSource: 300 } as const
+export const discussionLimit = 5000
 export type Status = (typeof statuses)[number]
 export type Kind = (typeof kinds)[number]
 export type Verdict = (typeof verdicts)[number]
+export type TrialOutcome = (typeof trialOutcomes)[number]
+
+export interface TrialFields {
+  trialOutcome: TrialOutcome | null
+  trialSummary: string | null
+  trialLimit: string | null
+  trialSource: string | null
+}
+
+// Old experiments and other journal entries have no trial result.
+export function validTrial({
+  kind,
+  trialOutcome,
+  trialSummary,
+  trialLimit,
+  trialSource,
+}: TrialFields & { kind: Kind }) {
+  if (trialOutcome === null) return trialSummary === null && trialLimit === null && trialSource === null
+  const valid = (s: unknown, max: number) =>
+    typeof s === 'string' &&
+    s.length > 0 &&
+    s.length <= max &&
+    s.trim() === s &&
+    !/[\0\ud800-\udfff]/u.test(s)
+  return (
+    kind === 'experiment' &&
+    trialOutcomes.includes(trialOutcome) &&
+    valid(trialSummary, trialLimits.trialSummary) &&
+    valid(trialLimit, trialLimits.trialLimit) &&
+    (trialSource === null || valid(trialSource, trialLimits.trialSource))
+  )
+}
 
 export interface Study {
   id: string
@@ -18,7 +53,7 @@ export interface Study {
   revision: number
   joint: 0 | 1
 }
-export interface Entry {
+export interface Entry extends TrialFields {
   revision: number | null
   id: string
   studyId: string
@@ -26,6 +61,14 @@ export interface Entry {
   body: string
   kind: Kind
   verdict: Verdict | null
+  author: string
+  createdAt: string
+}
+export interface DiscussionPost {
+  id: string
+  entryId: string
+  parentId: string | null
+  body: string
   author: string
   createdAt: string
 }
@@ -68,8 +111,10 @@ export interface State extends Evidence {
   user: string
   local: boolean
   collaboration: boolean
+  reviewer?: boolean
   studies: Study[]
   entries: Entry[]
+  discussions: DiscussionPost[]
   files: Attachment[]
   history: Study[]
   approvals: Approval[]

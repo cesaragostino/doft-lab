@@ -11,8 +11,26 @@ import {
 import { isCalendarDay, maxCalendarDay } from '../development.ts'
 import { parseAgenda } from '../agenda.ts'
 import { readLabels } from '../record-labels.ts'
-import { validImageHeader, kinds, statuses, verdicts } from '../shared.ts'
-import type { AgendaRow, Approval, Attachment, DevelopmentRow, Entry, State, Study } from '../shared.ts'
+import {
+  validImageHeader,
+  kinds,
+  statuses,
+  verdicts,
+  discussionLimit,
+  trialLimits,
+  trialOutcomes,
+  validTrial,
+} from '../shared.ts'
+import type {
+  AgendaRow,
+  Approval,
+  Attachment,
+  DevelopmentRow,
+  DiscussionPost,
+  Entry,
+  State,
+  Study,
+} from '../shared.ts'
 
 export interface LabEnv {
   DB: D1Database
@@ -40,6 +58,7 @@ function json(
   value:
     | AgendaRow
     | DevelopmentRow
+    | DiscussionPost
     | Source
     | SourceLink
     | Assessment
@@ -55,7 +74,12 @@ function json(
 
 function text(value: unknown, limit: number, optional = false): string {
   const s = typeof value === 'string' ? value.trim() : ''
-  if ((!s && !optional) || typeof value !== 'string' || s.length > limit || s.includes('\0')) {
+  if (
+    (!s && !optional) ||
+    typeof value !== 'string' ||
+    s.length > limit ||
+    /[\0\ud800-\udfff]/u.test(s)
+  ) {
     throw failure(400, 'Revisá los campos y su longitud.')
   }
   return s
@@ -154,6 +178,7 @@ async function state(env: LabEnv, user: string, local: boolean, collaboration: b
     env.DB.prepare('SELECT * FROM assessments ORDER BY createdAt DESC, edition DESC, id'),
     env.DB.prepare('SELECT * FROM agenda'),
     env.DB.prepare('SELECT * FROM development ORDER BY studyId'),
+    env.DB.prepare('SELECT * FROM discussions ORDER BY createdAt, rowid'),
   ])
   // A single D1 transaction keeps all lists on the same revision.
   const [
@@ -167,6 +192,7 @@ async function state(env: LabEnv, user: string, local: boolean, collaboration: b
     assessments,
     agenda,
     development,
+    discussions,
   ] = result.map((row) => row.results) as unknown as [
     Study[],
     Entry[],
@@ -178,6 +204,7 @@ async function state(env: LabEnv, user: string, local: boolean, collaboration: b
     Assessment[],
     AgendaRow[],
     DevelopmentRow[],
+    DiscussionPost[],
   ]
   return json({
     user,
@@ -193,6 +220,73 @@ async function state(env: LabEnv, user: string, local: boolean, collaboration: b
     assessments,
     agenda,
     development,
+    discussions,
+  })
+}
+
+// Fetch only the assigned experiments. Never send the main state or the label
+// catalog to a reviewer, including when a study has changed since a trial.
+async function reviewerState(db: D1Database, user: string, trials: readonly string[]) {
+  const ids = JSON.stringify(trials)
+  const allowed = "e.kind='experiment' AND e.id IN (SELECT value FROM json_each(?))"
+  const [results, posts] = await db.batch([
+    db
+      .prepare(
+        `SELECT e.id, e.studyId, e.title, e.body, e.kind, e.verdict, e.author, e.createdAt, e.revision,
+        e.trialOutcome, e.trialSummary, e.trialLimit, e.trialSource,
+        COALESCE(s.title, h.title, e.title) AS studyTitle
+       FROM entries e
+       LEFT JOIN studies s ON s.id=e.studyId AND s.revision=e.revision
+       LEFT JOIN history h ON h.id=e.studyId AND h.revision=e.revision
+       WHERE ${allowed} ORDER BY e.createdAt DESC, e.id`,
+      )
+      .bind(ids),
+    db
+      .prepare(
+        `SELECT d.id, d.entryId, d.parentId, d.body, d.author, d.createdAt
+       FROM discussions d JOIN entries e ON e.id=d.entryId
+       WHERE ${allowed} ORDER BY d.createdAt, d.rowid`,
+      )
+      .bind(ids),
+  ])
+  const titles = new Map<string, { title: string; revision: number }>()
+  const rows = results.results as unknown as (Entry & { studyTitle: string })[]
+  const entries = rows.map(({ studyTitle, ...entry }) => {
+    const revision = entry.revision ?? 0
+    if (revision > (titles.get(entry.studyId)?.revision ?? -1))
+      titles.set(entry.studyId, { title: studyTitle, revision })
+    return entry
+  })
+  // Only id and title are real study metadata. The remaining fields are
+  // placeholders for the shared State shape and not for display.
+  const studies = Array.from(titles, ([id, { title }]): Study => ({
+    id,
+    title,
+    question: '',
+    topic: '',
+    author: '',
+    createdAt: '',
+    updatedAt: '',
+    status: 'review',
+    revision: 0,
+    joint: 0,
+  }))
+  return json({
+    user,
+    reviewer: true,
+    local: false,
+    collaboration: false,
+    studies,
+    entries,
+    discussions: posts.results as unknown as DiscussionPost[],
+    files: [],
+    history: [],
+    approvals: [],
+    sources: [],
+    sourceLinks: [],
+    assessments: [],
+    agenda: [],
+    development: [],
   })
 }
 
@@ -359,6 +453,12 @@ async function addEntry(request: Request, db: D1Database, user: string) {
   const verdict = kind === 'finding' ? option(data.verdict, verdicts) : null
   if (kind !== 'finding' && data.verdict != null)
     return failure(400, 'El resultado sólo corresponde a hallazgos.')
+  const trialOutcome = data.trialOutcome == null ? null : option(data.trialOutcome, trialOutcomes)
+  const trialSummary = text(data.trialSummary ?? '', trialLimits.trialSummary, true) || null
+  const trialLimit = text(data.trialLimit ?? '', trialLimits.trialLimit, true) || null
+  const trialSource = text(data.trialSource ?? '', trialLimits.trialSource, true) || null
+  if (!validTrial({ kind, trialOutcome, trialSummary, trialLimit, trialSource }))
+    return failure(400, 'Revisá el resultado, el resumen y el alcance de la prueba.')
   const expected = revision(data.revision)
   const id = crypto.randomUUID()
   const createdAt = new Date().toISOString()
@@ -366,13 +466,29 @@ async function addEntry(request: Request, db: D1Database, user: string) {
   const needsAgreement = kind === 'experiment' || kind === 'finding'
   const saved = await db
     .prepare(
-      `INSERT INTO entries (id, studyId, title, body, kind, verdict, author, createdAt, revision)
-    SELECT ?, s.id, ?, ?, ?, ?, ?, ?, s.revision FROM studies s
+      `INSERT INTO entries (id, studyId, title, body, kind, verdict, author, createdAt, revision,
+      trialOutcome, trialSummary, trialLimit, trialSource)
+    SELECT ?, s.id, ?, ?, ?, ?, ?, ?, s.revision, ?, ?, ?, ? FROM studies s
     WHERE s.id=? AND s.revision=? AND (s.joint=0 OR ?=0 OR
       (SELECT COUNT(*) FROM approvals a WHERE a.studyId=s.id AND a.revision=s.revision) >= 2)
     RETURNING *`,
     )
-    .bind(id, title, body, kind, verdict, user, createdAt, studyId, expected, Number(needsAgreement))
+    .bind(
+      id,
+      title,
+      body,
+      kind,
+      verdict,
+      user,
+      createdAt,
+      trialOutcome,
+      trialSummary,
+      trialLimit,
+      trialSource,
+      studyId,
+      expected,
+      Number(needsAgreement),
+    )
     .first<Entry>()
   if (!saved) {
     const study = await db
@@ -384,6 +500,41 @@ async function addEntry(request: Request, db: D1Database, user: string) {
     return failure(409, 'Faltan dos aprobaciones distintas para habilitar esta versión del estudio.')
   }
   return json(saved, 201)
+}
+
+async function addDiscussion(
+  request: Request,
+  db: D1Database,
+  user: string,
+  trials?: readonly string[],
+) {
+  const data = await readBody(request)
+  const entryId = text(data.entryId, 64)
+  if (trials && !trials.includes(entryId)) return failure(403, 'Acceso no permitido.')
+  const parentId = data.parentId == null ? null : text(data.parentId, 64)
+  const body = text(data.body, discussionLimit)
+  // The immutable entry pins the original revision. A later study edit must not
+  // move this conversation or require re-approving a study just to reply.
+  const post = await db
+    .prepare(
+      `INSERT INTO discussions (id, entryId, parentId, body, author, createdAt)
+       SELECT ?, e.id, ?, ?, ?, ? FROM entries e
+       WHERE e.id=? AND e.kind='experiment'
+         AND (? IS NULL OR EXISTS (SELECT 1 FROM discussions d WHERE d.entryId=e.id AND d.id=?))
+       RETURNING *`,
+    )
+    .bind(
+      crypto.randomUUID(),
+      parentId,
+      body,
+      user,
+      new Date().toISOString(),
+      entryId,
+      parentId,
+      parentId,
+    )
+    .first<DiscussionPost>()
+  return post ? json(post, 201) : failure(404, 'No se encontró la prueba o el comentario en esa prueba.')
 }
 
 function fields<T extends Record<string, number>>(data: Record<string, unknown>, limits: T) {
@@ -556,6 +707,7 @@ export async function serve(
   user: string,
   local: boolean,
   collaboration = false,
+  reviewTrials?: readonly string[],
 ): Promise<Response> {
   const url = new URL(request.url)
   const path = url.pathname
@@ -565,10 +717,20 @@ export async function serve(
       return failure(403, 'Origen no permitido.')
     }
     if (path !== '/api' && !path.startsWith('/api/')) {
+      if (reviewTrials && method !== 'GET') return failure(403, 'Acceso no permitido.')
       const asset = await env.ASSETS.fetch(request)
       const response = new Response(asset.body, asset)
       for (const [key, value] of Object.entries(headers)) response.headers.set(key, value)
       return response
+    }
+    // Explicit allowlist so new editor routes remain private by default.
+    if (reviewTrials) {
+      if (method === 'GET' && path === '/api/labels') return Response.json([], { headers })
+      if (method === 'GET' && path === '/api/state')
+        return await reviewerState(env.DB, user, reviewTrials)
+      if (method === 'POST' && path === '/api/discussions')
+        return await addDiscussion(request, env.DB, user, reviewTrials)
+      return failure(403, 'Acceso no permitido.')
     }
     if (method === 'GET' && path === '/api/labels') return await labels(env)
     if (method === 'GET' && path === '/api/state') return await state(env, user, local, collaboration)
@@ -578,6 +740,8 @@ export async function serve(
     if (method === 'POST' && path === '/api/studies')
       return await saveStudy(request, env.DB, user, undefined, collaboration)
     if (method === 'POST' && path === '/api/entries') return await addEntry(request, env.DB, user)
+    if (method === 'POST' && path === '/api/discussions')
+      return await addDiscussion(request, env.DB, user)
     if (method === 'POST' && ['/api/sources', '/api/source-links', '/api/assessments'].includes(path))
       return await saveEvidence(request, env.DB, user, path)
     if (method === 'POST' && path === '/api/files') return await upload(request, env, user)

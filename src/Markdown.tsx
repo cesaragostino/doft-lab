@@ -5,7 +5,7 @@ import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
 
-export default function Text({ value }: { value: string }) {
+export default function Text({ value, restricted }: { value: string; restricted?: boolean }) {
   const edition = markdownEdition(value)
   return (
     <div className="prose" lang={edition.lang}>
@@ -20,9 +20,11 @@ export default function Text({ value }: { value: string }) {
         rehypePlugins={[[rehypeKatex, { trust: false, maxExpand: 500, maxSize: 12 }]]}
         components={{
           a: ({ children, href }) =>
-            href && /^#\/(?:journal|sources|umf|study|repo)\/[\w-]+$/.test(href) ? (
+            !restricted && href && /^#\/(?:journal|sources|umf|study|repo)\/[\w-]+$/.test(href) ? (
               <a href={href}>{children}</a>
-            ) : href && /^(https?:\/\/|\/api\/files\/[\w-]+$)/.test(href) ? (
+            ) : href &&
+              (!restricted || !href.startsWith('/api/')) &&
+              /^(https?:\/\/|\/api\/files\/[\w-]+$)/.test(href) ? (
               <a href={href} target="_blank" rel="noopener noreferrer">
                 {children}
               </a>
@@ -30,7 +32,7 @@ export default function Text({ value }: { value: string }) {
               <>{children}</>
             ),
           img: ({ alt, src }) =>
-            src && typeof src === 'string' && /^\/api\/files\/[\w-]+$/.test(src) ? (
+            !restricted && src && typeof src === 'string' && /^\/api\/files\/[\w-]+$/.test(src) ? (
               <img alt={alt || ''} src={src} />
             ) : (
               <>{alt}</>

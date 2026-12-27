@@ -23,6 +23,7 @@ export async function createBackup(
     assessments,
     agenda,
     development,
+    discussions,
   } = state
   return writeBackup(
     {
@@ -36,6 +37,7 @@ export async function createBackup(
       assessments,
       agenda,
       development,
+      discussions,
     },
     markdownExport(state, attachmentPath),
     async (file) => {

@@ -26,6 +26,7 @@ function fixtures(t) {
   db.exec(readFileSync(new URL('../migrations/0003_evidence.sql', import.meta.url), 'utf8'))
   db.exec(readFileSync(new URL('../migrations/0004_agenda.sql', import.meta.url), 'utf8'))
   db.exec(readFileSync(new URL('../migrations/0005_development.sql', import.meta.url), 'utf8'))
+  db.exec(readFileSync(new URL('../migrations/0006_trials.sql', import.meta.url), 'utf8'))
   const DB = {
     prepare(sql) {
       const stmt = db.prepare(sql)
@@ -101,8 +102,7 @@ test('production denies unauthenticated access including HTML and files', async 
   assert.match(r.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/)
 })
 
-test('Access verifies signed app identity, allowlist, audience and expiration', async (t) => {
-  const { request, env } = fixtures(t)
+async function signedRequests(t, request, env) {
   const { privateKey, publicKey } = await generateKeyPair('RS256')
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' }
   const issuer = 'https://' + env.ACCESS_TEAM_DOMAIN
@@ -110,7 +110,7 @@ test('Access verifies signed app identity, allowlist, audience and expiration', 
     assert.equal(String(url), issuer + '/cdn-cgi/access/certs')
     return Response.json({ keys: [jwk] })
   })
-  async function session(overrides = {}) {
+  return async function session(overrides = {}, path = '/api/state', method = 'GET', data, headers) {
     const claims = {
       type: 'app',
       email: 'one@example.org',
@@ -125,10 +125,15 @@ test('Access verifies signed app identity, allowlist, audience and expiration', 
       .setIssuedAt()
       .sign(privateKey)
     return worker.fetch(
-      request('/api/state', 'GET', undefined, { 'Cf-Access-Jwt-Assertion': token }),
+      request(path, method, data, { ...headers, 'Cf-Access-Jwt-Assertion': token }),
       env,
     )
   }
+}
+
+test('Access verifies signed app identity, allowlist, audience and expiration', async (t) => {
+  const { request, env } = fixtures(t)
+  const session = await signedRequests(t, request, env)
   const initial = await (await session()).json()
   assert.equal(initial.user, 'one@example.org')
   assert.equal(initial.collaboration, true)
@@ -139,6 +144,151 @@ test('Access verifies signed app identity, allowlist, audience and expiration', 
   assert.equal((await session({ aud: ['other-app'] })).status, 401)
   assert.equal((await session({ exp: 1 })).status, 401)
   assert.equal((await session({ iss: 'https://another.cloudflareaccess.com' })).status, 401)
+})
+
+test('invalid reviewer configuration or overlapping roles fail closed', async (t) => {
+  const { request, env } = fixtures(t)
+  for (const invalid of [
+    '',
+    '{',
+    'null',
+    '[]',
+    'false',
+    '{"bad":["entry"]}',
+    '{"*@example.org":["entry"]}',
+    '{"user@*.org":["entry"]}',
+    '{"ONE@example.org":["entry"]}',
+    '{"guest@example.org":["*"]}',
+    '{"guest@example.org":["entry","entry"]}',
+    '{"guest@example.org":["entry/1"]}',
+    '{"guest@example.org":"entry"}',
+    '{"guest@example.org":[]}',
+    '{"guest@example.org":[1]}',
+    '{"guest@example.org":["entry"],"GUEST@example.org":["other"]}',
+    '{"guest@example.org":["entry"],"guest@example.org":["other"]}',
+  ]) {
+    env.REVIEWER_TRIALS = invalid
+    assert.equal((await worker.fetch(request('/api/state'), env)).status, 503)
+  }
+})
+
+test('reviewers only read and discuss their assigned trials, without editorial privileges', async (t) => {
+  const { api, request, env, stored } = fixtures(t)
+  env.ACCESS_TEAM_DOMAIN = 'review-test.cloudflareaccess.com'
+  env.ALLOWED_EMAILS = 'one@example.org'
+  const session = await signedRequests(t, request, env)
+  const guest = (...args) => session({ email: 'guest@example.org' }, ...args)
+  const other = (...args) => session({ email: 'other@example.org' }, ...args)
+  assert.equal((await guest()).status, 403)
+
+  const { id: studyId } = await (await api('/api/studies', 'POST', study)).json()
+  const studyPath = '/api/studies/' + studyId
+  const add = async (title, kind = 'experiment') =>
+    (await api('/api/entries', 'POST', { studyId, title, kind, revision: 1, body: title })).json()
+  const trial = await add('Trial A')
+  const second = await add('Trial B')
+  const privateNote = await add('Private note', 'note')
+  await api('/api/studies', 'POST', { ...study, title: 'Other study' })
+  await api(studyPath + '/approvals', 'POST', { revision: 1 })
+  await api(studyPath, 'PUT', { ...study, revision: 1, title: 'Revised title' })
+  const form = new FormData()
+  form.set('studyId', studyId)
+  form.set('file', new File(['Not shared'], 'private.txt'))
+  const file = await (await api('/api/files', 'POST', form)).json()
+  const label = { field: 'title', original: 'Test', de: 'Versuch' }
+  stored.set('presentation/labels.json', new Blob([JSON.stringify([label])]))
+  env.REVIEWER_TRIALS = JSON.stringify({
+    'GUEST@example.org': [trial.id, privateNote.id, 'unknown'],
+    'other@example.org': [second.id],
+  })
+  const editor = await (await session()).json()
+  assert.equal(editor.reviewer, undefined)
+  assert.equal(editor.collaboration, false)
+  assert.equal(editor.entries.length, 3)
+  assert.equal(editor.approvals.length, 1)
+  assert.equal(editor.history.length, 1)
+  assert.equal(editor.files[0].id, file.id)
+  assert.deepEqual(await (await session({}, '/api/labels')).json(), [label])
+  assert.equal(await (await guest('/')).text(), 'app')
+  assert.deepEqual(await (await guest('/api/labels')).json(), [])
+  const view = await (await guest()).json()
+  assert.equal(view.reviewer, true)
+  assert.equal(view.collaboration, false)
+  assert.equal(view.user, 'guest@example.org')
+  assert.deepEqual(view.entries, [trial])
+  assert.deepEqual(view.studies, [
+    {
+      id: studyId,
+      title: study.title,
+      question: '',
+      topic: '',
+      author: '',
+      createdAt: '',
+      updatedAt: '',
+      status: 'review',
+      revision: 0,
+      joint: 0,
+    },
+  ])
+  for (const key of [
+    'files',
+    'approvals',
+    'agenda',
+    'development',
+    'history',
+    'sources',
+    'sourceLinks',
+    'assessments',
+    'discussions',
+  ])
+    assert.deepEqual(view[key], [])
+
+  const path = '/api/discussions'
+  const data = { entryId: trial.id, body: 'Question', author: 'one@example.org' }
+  for (const [url, method] of [
+    ['/', 'POST'],
+    ['/api/files/' + file.id, 'GET'],
+    ['/api/files', 'POST'],
+    [studyPath + '/approvals', 'POST'],
+    [studyPath, 'PUT'],
+    ['/api/studies', 'POST'],
+    ['/api/agenda', 'PUT'],
+    ['/api/development', 'PUT'],
+    ['/api/entries', 'POST'],
+    ['/api/sources', 'POST'],
+    ['/api/source-links', 'POST'],
+    ['/api/assessments', 'POST'],
+    [path, 'GET'],
+    [path, 'DELETE'],
+  ])
+    assert.equal((await guest(url, method, method === 'GET' ? undefined : data)).status, 403)
+  assert.equal((await guest(path, 'POST', data, { Origin: 'https://other.example.org' })).status, 403)
+  assert.equal((await guest(path, 'POST', { ...data, entryId: second.id })).status, 403)
+  assert.equal((await guest(path, 'POST', { ...data, entryId: privateNote.id })).status, 404)
+  const root = await (await guest(path, 'POST', data)).json()
+  assert.equal(root.author, 'guest@example.org')
+  const reply = await (
+    await session({}, path, 'POST', { ...data, parentId: root.id, body: 'Reply' })
+  ).json()
+  assert.equal(reply.author, 'one@example.org')
+  const third = await (await guest(path, 'POST', { ...data, parentId: reply.id })).json()
+  assert.equal(third.parentId, reply.id)
+  assert.equal((await other(path, 'POST', data)).status, 403)
+  assert.equal(
+    (await other(path, 'POST', { ...data, entryId: second.id, parentId: root.id })).status,
+    404,
+  )
+  const separate = await (await other(path, 'POST', { ...data, entryId: second.id })).json()
+  assert.equal(separate.author, 'other@example.org')
+  const otherView = await (await other()).json()
+  assert.deepEqual(otherView.entries, [second])
+  assert.deepEqual(otherView.discussions, [separate])
+  assert.deepEqual(await (await guest()).json(), { ...view, discussions: [root, reply, third] })
+  const after = await (await session()).json()
+  assert.deepEqual(after, { ...editor, discussions: [root, reply, third, separate] })
+  delete env.REVIEWER_TRIALS
+  assert.equal((await guest()).status, 403)
+  assert.equal((await guest(path, 'POST', data)).status, 403)
 })
 
 test('edits are atomic and approvals remain bound to the exact revision', async (t) => {
@@ -190,6 +340,135 @@ test('journal entries are linked, validated, immutable and server-attributed', a
   assert.equal(entries[0].studyId, id)
 })
 
+test('trial outcomes and scope are optional as a group, only for experiments', async (t) => {
+  const { api, state } = fixtures(t)
+  const { id: studyId } = await (await api('/api/studies', 'POST', study)).json()
+  const entry = { studyId, revision: 1, kind: 'experiment', title: 'Test', body: 'Method' }
+  const post = (data) => api('/api/entries', 'POST', { ...entry, ...data })
+  const legacy = await (await post({})).json()
+  for (const key of ['trialOutcome', 'trialSummary', 'trialLimit', 'trialSource'])
+    assert.equal(legacy[key], null)
+  const trial = { trialOutcome: 'undetected', trialSummary: ' Summary ', trialLimit: ' Scope ' }
+  for (const overrides of [
+    { kind: 'note' },
+    { kind: 'finding', verdict: 'observation' },
+    { verdict: 'observation' },
+    { trialOutcome: 'observation' },
+    { trialOutcome: null },
+    { trialSummary: undefined },
+    { trialLimit: '  ' },
+    { trialSummary: 'x'.repeat(501) },
+    { trialLimit: 'x'.repeat(1001) },
+    { trialSource: 'x'.repeat(301) },
+  ]) {
+    assert.equal((await post({ ...trial, ...overrides })).status, 400)
+  }
+  assert.equal((await post({ trialSource: 'Source' })).status, 400)
+  for (const trialOutcome of ['positive', 'negative', 'undetected', 'inconclusive']) {
+    const res = await post({ ...trial, trialOutcome })
+    assert.equal(res.status, 201)
+    const result = await res.json()
+    assert.equal(result.trialOutcome, trialOutcome)
+    assert.equal(result.verdict, null)
+    assert.equal(result.trialSummary, 'Summary')
+    assert.equal(result.trialLimit, 'Scope')
+    assert.equal(result.trialSource, null)
+  }
+  const withSource = await (await post({ ...trial, trialSource: ' Source ' })).json()
+  assert.equal(withSource.trialSource, 'Source')
+  const { entries, approvals, assessments } = await state()
+  assert.equal(entries.length, 6)
+  assert.deepEqual(
+    entries.find((e) => e.id === withSource.id),
+    withSource,
+  )
+  assert.deepEqual(approvals, [])
+  assert.deepEqual(assessments, [])
+})
+
+test('a discussion stays with one immutable experiment across study revisions', async (t) => {
+  const { api, state, env, request } = fixtures(t)
+  const { id: studyId } = await (await api('/api/studies', 'POST', study)).json()
+  const entry = { studyId, revision: 1, kind: 'experiment', title: 'Test', body: 'Method' }
+  const { id: entryId } = await (await api('/api/entries', 'POST', entry)).json()
+  const path = '/api/discussions'
+  const post = (data) => api(path, 'POST', { entryId, ...data })
+  const first = await post({
+    parentId: null,
+    body: '  First 🔎  ',
+    author: 'fake',
+    id: 'fake',
+    createdAt: 'fake',
+  })
+  assert.equal(first.status, 201)
+  const root = await first.json()
+  assert.equal(root.entryId, entryId)
+  assert.equal(root.parentId, null)
+  assert.equal(root.body, 'First 🔎')
+  assert.equal(root.author, 'local@localhost')
+  assert.notEqual(root.id, 'fake')
+  assert.equal(new Date(root.createdAt).toISOString(), root.createdAt)
+
+  const updated = { ...study, title: 'Updated', revision: 1 }
+  assert.equal((await api('/api/studies/' + studyId, 'PUT', updated)).status, 200)
+  const before = await state()
+  assert.deepEqual(before.discussions, [root])
+  assert.equal(before.entries[0].revision, 1)
+  const req = request(path, 'POST', { entryId, parentId: root.id, body: 'Reply', author: 'fake' })
+  const reply = await (await serve(req, env, 'two@example.org', false, true)).json()
+  assert.equal(reply.author, 'two@example.org')
+  assert.equal(reply.parentId, root.id)
+  const nested = await (await post({ parentId: reply.id, body: 'x'.repeat(5000) })).json()
+  assert.equal(nested.parentId, reply.id)
+  assert.equal((await api(path, 'PUT', nested)).status, 404)
+  assert.equal((await api(path + '/' + root.id, 'DELETE')).status, 404)
+  assert.deepEqual(await state(), { ...before, discussions: [root, reply, nested] })
+})
+
+test('discussion writes require authentication, same origin and a parent from the same experiment', async (t) => {
+  const { api, state, env, request } = fixtures(t)
+  const { id: studyId } = await (await api('/api/studies', 'POST', study)).json()
+  const add = async (kind) =>
+    (
+      await (
+        await api('/api/entries', 'POST', {
+          studyId,
+          revision: 1,
+          kind,
+          title: 'Test',
+          body: 'Body',
+        })
+      ).json()
+    ).id
+  const entryId = await add('experiment')
+  const other = await add('experiment')
+  const note = await add('note')
+  const path = '/api/discussions'
+  const data = { entryId, parentId: null, body: 'Comment' }
+  assert.equal((await worker.fetch(request(path, 'POST', data), env)).status, 401)
+  assert.equal((await api(path, 'POST', data, { Origin: 'https://other.example.org' })).status, 403)
+  const post = (patch) => api(path, 'POST', { ...data, ...patch })
+  const root = await (await post({})).json()
+  for (const patch of [
+    { entryId: 'missing' },
+    { entryId: note },
+    { parentId: 'missing' },
+    { entryId: other, parentId: root.id },
+  ])
+    assert.equal((await post(patch)).status, 404)
+  for (const patch of [
+    { entryId: null },
+    { parentId: '' },
+    { body: [] },
+    { body: '\n \t' },
+    { body: 'x'.repeat(5001) },
+    { body: 'a\0b' },
+    { body: '\ud800' },
+  ])
+    assert.equal((await post(patch)).status, 400)
+  assert.deepEqual((await state()).discussions, [root])
+})
+
 test('joint experiments and findings require two different people on the same revision', async (t) => {
   const { api, request, env, state } = fixtures(t)
   const makeJoint = () => request('/api/studies', 'POST', { ...study, joint: true })
@@ -204,6 +483,9 @@ test('joint experiments and findings require two different people on the same re
       title: 'Test',
       body: 'Test',
       verdict: kind === 'finding' ? 'inconclusive' : null,
+      ...(kind === 'experiment'
+        ? { trialOutcome: 'negative', trialSummary: 'Summary', trialLimit: 'Scope' }
+        : {}),
     })
   assert.equal((await post('hypothesis')).status, 201)
   assert.equal((await post('experiment')).status, 409)
@@ -215,12 +497,20 @@ test('joint experiments and findings require two different people on the same re
       .status,
     201,
   )
-  assert.equal((await post('experiment')).status, 201)
+  const experiment = await post('experiment')
+  assert.equal(experiment.status, 201)
   assert.equal((await post('finding')).status, 201)
   assert.equal((await api(path, 'PUT', { ...study, revision: 1, joint: false })).status, 200)
+  const entryId = (await experiment.json()).id
+  const reply = await api('/api/discussions', 'POST', { entryId, body: 'Question' })
+  assert.equal(reply.status, 201)
   assert.equal((await post('experiment')).status, 409)
   assert.equal((await post('experiment', 2)).status, 409)
   const data = await state()
+  assert.deepEqual(
+    data.approvals.map((a) => a.revision),
+    [1, 1],
+  )
   assert.equal(data.studies[0].joint, 1)
   assert.deepEqual(
     data.entries.map((e) => e.revision),

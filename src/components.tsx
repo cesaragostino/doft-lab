@@ -28,6 +28,10 @@ import {
 } from 'lucide-react'
 import {
   author,
+  trialsName,
+  trialOrigin,
+  trialScope,
+  trialLabel,
   language,
   localizedMarkdown,
   languages,
@@ -48,6 +52,7 @@ import {
   duration,
   inProgress,
 } from './data'
+import { Discussion } from './Discussion'
 import { PublicLinks } from './PublicLinks'
 import type { RecordLabels } from '../record-labels'
 import type { StudyProgress } from './studyTree'
@@ -55,10 +60,10 @@ import type { Attachment, Entry, State, Study } from '../shared'
 
 const Reader = lazy(() => import('./Markdown'))
 
-export function Markdown({ value }: { value: string }) {
+export function Markdown({ value, restricted }: { value: string; restricted?: boolean }) {
   return (
     <Suspense fallback={<div className="prose">{localizedMarkdown(value)}</div>}>
-      <Reader value={value} />
+      <Reader value={value} restricted={restricted} />
     </Suspense>
   )
 }
@@ -182,13 +187,14 @@ export function Modal({
 }
 export type Panel =
   | { mode: 'study'; study?: Study }
-  | { mode: 'entry'; study?: Study; finding?: boolean }
+  | { mode: 'entry'; study?: Study; finding?: boolean; trial?: boolean }
   | { mode: 'read'; entry: Entry }
   | { mode: 'upload'; study?: Study }
   | { mode: 'history' | 'approve'; study: Study }
   | { mode: 'image'; file: Attachment }
   | { mode: 'search' | 'export' | 'settings' | 'site' }
 export type Lab = RecordLabels & {
+  reload: () => Promise<void>
   data: State
   today: string
   progress: Map<string, StudyProgress>
@@ -296,12 +302,19 @@ export function Log({ entries, lab, short = false }: { entries: Entry[]; lab: La
     <div className={short ? 'timeline' : 'entries'}>
       {entries.map((e) => {
         const name = lab.data.studies.find((s) => s.id === e.studyId)?.title
+        const count =
+          e.kind === 'experiment' ? lab.data.discussions?.filter((p) => p.entryId === e.id).length : 0
         return (
           <button className="entry" key={e.id} onClick={() => lab.show({ mode: 'read', entry: e })}>
             <EntryIcon entry={e} />
             <div className="flexible">
               <div className="entrytag">
                 <span className={e.kind}>{kindName[e.kind]}</span>
+                {!!count && (
+                  <small className="trial-count">
+                    <MessagesSquare size={14} /> {count}
+                  </small>
+                )}
                 <small>{short ? relative(e.createdAt) : date(e.createdAt, true)}</small>
               </div>
               <b>{lab.label('title', e.title)}</b>
@@ -504,6 +517,40 @@ function BackupOption({ files, stamp }: { files: Attachment[]; stamp: string }) 
     </div>
   )
 }
+export function TrialContent({
+  lab,
+  entry,
+  inline = false,
+}: {
+  lab: Lab
+  entry: Entry
+  inline?: boolean
+}) {
+  return (
+    <>
+      {!inline && entry.trialOutcome && (
+        <div className="trial-summary">
+          <span className={'trial-outcome ' + entry.trialOutcome}>{trialLabel(entry.trialOutcome)}</span>
+          {entry.trialSummary && <p>{localizedMarkdown(entry.trialSummary)}</p>}
+        </div>
+      )}
+      <Markdown value={entry.body} restricted={lab.data.reviewer} />
+      {entry.trialLimit && (
+        <div className="trial-limit">
+          <strong>{trialScope()}</strong>
+          <p>{localizedMarkdown(entry.trialLimit)}</p>
+        </div>
+      )}
+      {entry.trialSource && (
+        <p className="trial-source">
+          <strong>{trialOrigin()}</strong> · {localizedMarkdown(entry.trialSource)}
+        </p>
+      )}
+      <Discussion lab={lab} entry={entry} />
+    </>
+  )
+}
+
 export function EntryArticle({ lab, entry: e, close }: { lab: Lab; entry: Entry; close?: () => void }) {
   const st = lab.data.studies.find((s) => s.id === e.studyId)
   return (
@@ -514,6 +561,12 @@ export function EntryArticle({ lab, entry: e, close }: { lab: Lab; entry: Entry;
           {lab.label('title', st?.title)}
         </a>
         <VerdictTag entry={e} />
+        {e.kind === 'experiment' && (
+          <a className="link" href={'#/study/' + e.studyId + '/trials/' + e.id} onClick={close}>
+            <FlaskConical size={16} />
+            {trialsName()}
+          </a>
+        )}
         {lab.data.files.some((f) => f.studyId === e.studyId) && (
           <a className="link" href={'#/repo/' + e.studyId} onClick={close}>
             <FolderGit2 size={16} />
@@ -526,7 +579,11 @@ export function EntryArticle({ lab, entry: e, close }: { lab: Lab; entry: Entry;
         {author(e.author)} · {date(e.createdAt, true)}
         {e.revision && t(' · Estudio v', ' · Study v', ' · Studie v') + e.revision}
       </small>
-      <Markdown value={e.body} />
+      {e.kind === 'experiment' ? (
+        <TrialContent lab={lab} entry={e} key={e.id} />
+      ) : (
+        <Markdown value={e.body} />
+      )}
     </article>
   )
 }
@@ -636,9 +693,9 @@ export function ViewPanel({ lab, panel, close }: { lab: Lab; panel: Panel; close
                     'Die Daten bleiben auf diesem Gerät und sind von GitHub getrennt. Wer Zugriff auf diese lokale Sitzung hat, kann sie lesen.',
                   )
                 : t(
-                    'Las personas con acceso a este espacio pueden ver los estudios, las entradas y los archivos que agregues.',
-                    'Everyone with access to this workspace can read the studies, entries and files you add.',
-                    'Alle mit Zugriff auf diesen Arbeitsbereich können deine Studien, Einträge und Dateien lesen.',
+                    'Los editores ven todos los estudios, entradas y archivos. Cada revisor ve las pruebas que se le compartieron y sus conversaciones.',
+                    'Editors see every study, entry and file. Reviewers see the tests shared with them and their discussions.',
+                    'Wer bearbeitet, sieht alle Studien, Einträge und Dateien. Zur Begutachtung sind nur die jeweils geteilten Tests und Diskussionen sichtbar.',
                   )}
           </p>
           <small>{author(d.user)} · DOFT Lab 0.1</small>
@@ -703,15 +760,35 @@ export function ViewPanel({ lab, panel, close }: { lab: Lab; panel: Panel; close
   }
   return null
 }
+export function entryMatches(lab: Lab, query: string) {
+  const term = norm(query)
+  const conversations = new Set<string>()
+  if (term)
+    for (const post of lab.data.discussions ?? []) {
+      if (norm(post.author + ' ' + post.body).includes(term)) conversations.add(post.entryId)
+    }
+  return (e: Entry) =>
+    !term ||
+    conversations.has(e.id) ||
+    norm(
+      [
+        lab.terms('title', e.title),
+        e.body,
+        e.trialSummary,
+        e.trialLimit,
+        e.trialSource,
+        e.trialOutcome && trialLabel(e.trialOutcome),
+      ].join(' '),
+    ).includes(term)
+}
+
 export function SearchPanel({ lab, close }: { lab: Lab; close: () => void }) {
   const [q, setQ] = useState('')
   const match = (s: string) => norm(s).includes(norm(q))
   const studies = lab.studies.filter((s) =>
     match(lab.terms('title', s.title) + ' ' + lab.terms('topic', s.topic) + ' ' + s.question),
   )
-  const entries = lab.data.entries
-    .filter((e) => match(lab.terms('title', e.title) + ' ' + e.body))
-    .slice(0, 20)
+  const entries = lab.data.entries.filter(entryMatches(lab, q)).slice(0, 20)
   const files = lab.data.files.filter((f) => match(f.name)).slice(0, 20)
   return (
     <Modal title={t('Buscar en el laboratorio', 'Search the lab', 'Labor durchsuchen')} close={close}>

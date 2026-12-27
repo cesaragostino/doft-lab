@@ -1,7 +1,7 @@
 import { elapsedDays } from './studyTree'
 import { ideaHistory } from './priorityOrder'
 import { evidenceExport } from './evidenceLabels'
-import type { Attachment, State, Kind, Verdict, Status } from '../shared'
+import type { Attachment, State, Kind, Verdict, Status, TrialOutcome, Entry } from '../shared'
 
 export const demo = import.meta.env.MODE === 'demo'
 
@@ -63,6 +63,16 @@ export const statusName: Record<Status, string> = {
     return t('Cerrado', 'Closed', 'Abgeschlossen')
   },
 }
+export const trialsName = () => t('Pruebas', 'Tests', 'Tests')
+export const trialLabel = (outcome: TrialOutcome) =>
+  ({
+    positive: t('Indicio a favor', 'Supporting evidence', 'Hinweis dafür'),
+    negative: t('Resultado negativo', 'Negative result', 'Negatives Ergebnis'),
+    undetected: t('Sin señal detectable', 'No detectable signal', 'Kein nachweisbares Signal'),
+    inconclusive: t('Inconclusa', 'Inconclusive', 'Nicht eindeutig'),
+  })[outcome]
+export const trialScope = () => t('Alcance y límites', 'Scope and limits', 'Aussagekraft und Grenzen')
+export const trialOrigin = () => t('Fuente o referencia', 'Source or reference', 'Quelle oder Referenz')
 export const kindName: Record<Kind, string> = {
   get note() {
     return t('Nota', 'Note', 'Notiz')
@@ -160,6 +170,15 @@ export function relative(v: string) {
 
 // The Worker returns Spanish messages. Translate them at render time so an open form can switch language.
 const messages: Record<string, [en: string, de: string]> = {
+  'Acceso no permitido.': ['Access denied.', 'Zugriff verweigert.'],
+  'Revisá el resultado, el resumen y el alcance de la prueba.': [
+    'Check the outcome, summary and scope of this test.',
+    'Prüfe Ergebnis, Zusammenfassung und Aussagekraft des Tests.',
+  ],
+  'No se encontró la prueba o el comentario en esa prueba.': [
+    'The test or comment on this test was not found.',
+    'Der Test oder der Kommentar zu diesem Test wurde nicht gefunden.',
+  ],
   'Revisá la idea y la fecha de inicio.': [
     'Check the idea and start date.',
     'Prüfe die Idee und das Startdatum.',
@@ -321,6 +340,54 @@ export function markdownExport(s: State, path?: (file: Attachment) => string) {
           links.has(id) ? '](' + links.get(id) + ')' : match,
         )
       : text
+  const renderEntry = (e: Entry) => {
+    const parts = [
+      '## ' + e.title,
+      [
+        date(e.createdAt, true),
+        author(e.author),
+        kindName[e.kind],
+        e.revision && 'v' + e.revision,
+        e.verdict && verdictName[e.verdict],
+        e.trialOutcome && trialLabel(e.trialOutcome),
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      e.trialSummary,
+      offline(e.body),
+      e.trialLimit && '**' + trialScope() + '**\n\n' + e.trialLimit,
+      e.trialSource && '**' + trialOrigin() + '** · ' + e.trialSource,
+    ]
+    const posts = (s.discussions ?? []).filter((p) => p.entryId === e.id)
+    if (posts.length) {
+      parts.push(
+        '### ' + t('Discusión de la prueba', 'Test discussion', 'Diskussion zum Test') + ' · ' + e.id,
+      )
+      const order = new Map(posts.map((p, i) => [p.id, i + 1]))
+      for (const p of posts) {
+        const parent = p.parentId
+          ? ' · ' + t('En respuesta a', 'Reply to', 'Antwort auf') + ' #' + order.get(p.parentId)
+          : ''
+        parts.push(
+          '**#' +
+            order.get(p.id) +
+            parent +
+            '** · ' +
+            author(p.author) +
+            ' · ' +
+            date(p.createdAt, true),
+        )
+        // Comments are plain text, including in offline Markdown readers.
+        parts.push(
+          p.body
+            .split(/\r\n?|\n/)
+            .map((line) => '    ' + line)
+            .join('\n'),
+        )
+      }
+    }
+    return parts.filter(Boolean).join('\n\n')
+  }
   const ideas = ideaHistory(s)
   const order = ideas.plan
   const starts = new Map(s.development?.map((r) => [r.studyId, r.startedOn]))
@@ -358,22 +425,7 @@ export function markdownExport(s: State, path?: (file: Attachment) => string) {
             ? [t('En desarrollo desde', 'In progress since', 'In Arbeit seit') + ' ' + starts.get(st.id)]
             : []),
           offline(st.question),
-          ...entries.map(
-            (e) =>
-              '## ' +
-              e.title +
-              '\n\n' +
-              [
-                date(e.createdAt, true),
-                author(e.author),
-                kindName[e.kind],
-                e.verdict && verdictName[e.verdict],
-              ]
-                .filter(Boolean)
-                .join(' · ') +
-              '\n\n' +
-              offline(e.body),
-          ),
+          ...entries.map(renderEntry),
           ...(files.length
             ? [
                 '## ' + t('Archivos', 'Files', 'Dateien'),

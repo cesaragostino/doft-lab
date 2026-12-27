@@ -53,7 +53,7 @@ async function cancelBackup(action) {
   gate.resolve()
   await stopped
 }
-async function checkBackup(download, data, attachment) {
+async function checkBackup(download, data, attachment, expectedText = []) {
   assert.match(download.suggestedFilename(), /^doft-lab-\d{4}-\d{2}-\d{2}\.zip$/)
   const reader = new ZipReader(new Uint8ArrayReader(await readFile(await download.path())))
   try {
@@ -71,11 +71,14 @@ async function checkBackup(download, data, attachment) {
       assessments: data.assessments,
       agenda: data.agenda,
       development: data.development,
+      discussions: data.discussions,
     })
     const path = 'attachments/' + attachment.id + '.csv'
     assert.equal(await text(path), 't,y\n0,1')
-    assert.ok((await text('bitacora.md')).includes('[tabla.csv](' + path + ')'))
-    assert.equal(JSON.parse(await text('manifest.json')).version, 4)
+    const journalText = await text('bitacora.md')
+    assert.ok(journalText.includes('[tabla.csv](' + path + ')'))
+    for (const part of expectedText) assert.ok(journalText.includes(part))
+    assert.equal(JSON.parse(await text('manifest.json')).version, 5)
     assert.ok(JSON.parse(await text('manifest.json')).items.some((item) => item.path === path))
   } finally {
     await reader.close()
@@ -276,6 +279,7 @@ try {
   const otherTitle = title + ' · control'
   const otherIdea = page.locator('.idea-row').filter({ hasText: otherTitle })
   await pendingLink.click()
+  await page.getByRole('heading', { name: 'Ideas pendientes' }).waitFor()
   assert.match(await pendingLink.textContent(), /^Ideas/)
   assert.equal(await page.locator('.breadcrumb b').textContent(), 'Ideas')
   const filter = page.locator('.idea-filters input')
@@ -526,6 +530,155 @@ try {
   assert.deepEqual(failures, [])
   console.log('OK · entradas bilingües, enlaces directos y experimentos anteriores a la idea')
   console.log('OK · la nota mantiene la idea pendiente y el experimento la realiza sin aprobaciones')
+
+  // Discard both synthetic read-only routes before writing to the disposable workspace.
+  await page.unroute('**/api/state')
+  await page.unroute('**/api/labels')
+  const trials = 'http://127.0.0.1:8791/#/study/' + ideaId + '/trials'
+  await page.goto(trials)
+  await page.reload()
+  const legacy = page.locator('.trial-row').filter({ hasText: experiment.title })
+  await legacy.waitFor()
+  const testTitle = 'Control sintético de pulsos'
+  const fields = {
+    trialSummary: 'La secuencia prevista quedó descartada.',
+    trialLimit: 'Sólo para el primer intervalo.',
+    trialSource: 'control.csv',
+  }
+  await button('Nueva prueba')
+  await page.fill('dialog input[data-start]', testTitle)
+  await page.selectOption('dialog select[name=trialOutcome]', 'negative')
+  await populate(fields)
+  await page.fill('dialog textarea#body', 'Se invirtió el orden de los dos pulsos sintéticos.')
+  await saveEvidence()
+  await page.waitForURL((url) => url.href.startsWith(trials + '/'))
+  const trialURL = page.url()
+  const trialId = trialURL.slice(trials.length + 1)
+  const trial = page.locator('.trial-row').filter({ hasText: testTitle })
+  const composer = trial.locator('.discussion-form')
+  const post = async (body) => {
+    await composer.locator('textarea').fill(body)
+    await composer.locator('button[type=submit]').click()
+    const row = trial
+      .locator('.discussion-post')
+      .filter({ has: page.locator('p').filter({ hasText: body }) })
+    await row.waitFor()
+    return row
+  }
+  const question = '¿Cuál fue el intervalo de control?'
+  const answer = 'El intervalo inicial de la serie sintética.'
+  const comment = await post(question)
+  const commentId = await comment.getAttribute('data-post-id')
+  assert.ok(commentId)
+  await comment.locator('.discussion-reply').click()
+  await composer.locator('.discussion-quote').getByText(question).waitFor()
+  const response = await post(answer)
+  const responseId = await response.getAttribute('data-post-id')
+  assert.ok(responseId)
+  await page.reload()
+  await response.locator('.discussion-quote').getByText(question).waitFor()
+  assert.equal(await trial.locator('.discussion-post').count(), 2)
+  await legacy.locator('.trial-toggle').click()
+  await legacy.locator('.discussion-form').waitFor()
+  assert.equal(await legacy.locator('.discussion-post').count(), 0)
+  await trial.locator('a[href="#/journal/' + trialId + '"]').click()
+  await page
+    .locator('.standalone-entry .discussion-post[data-post-id="' + responseId + '"]')
+    .getByText(answer, { exact: true })
+    .waitFor()
+  const saved = await (await page.request.get('http://127.0.0.1:8791/api/state')).json()
+  const stored = saved.entries.find((e) => e.id === trialId)
+  assert.equal(stored.kind, 'experiment')
+  assert.equal(stored.studyId, ideaId)
+  assert.equal(stored.trialOutcome, 'negative')
+  for (const [field, value] of Object.entries(fields)) assert.equal(stored[field], value)
+  const thread = saved.discussions.filter((p) => p.entryId === trialId)
+  assert.deepEqual(
+    thread.map((p) => [p.id, p.parentId, p.body]),
+    [
+      [commentId, null, question],
+      [responseId, commentId, answer],
+    ],
+  )
+  assert.ok(thread.every((p) => p.author === state.user))
+  assert.deepEqual(saved.approvals, after.approvals)
+  await button('Exportar')
+  const [updated] = await Promise.all([page.waitForEvent('download'), zip.click()])
+  await checkBackup(
+    updated,
+    saved,
+    data.files.find((f) => f.studyId === id),
+    [...Object.values(fields), question, answer],
+  )
+  await button('Cerrar')
+  assert.deepEqual(failures, [])
+  console.log('OK · prueba, comentarios y respuestas aisladas, enlace directo, persistencia y ZIP v5')
+
+  await page.goto('http://127.0.0.1:8791/#/home')
+  const latestThread = page.locator('.recent-threads a')
+  await latestThread.first().waitFor()
+  assert.equal(await latestThread.count(), 1)
+  await latestThread.first().click()
+  await page.locator('.standalone-entry').getByText(answer, { exact: true }).waitFor()
+  await page.goto('http://127.0.0.1:8791/#/journal')
+  await page.locator('main input[type=search]').fill(answer)
+  await page.locator('.entries .entry').filter({ hasText: testTitle }).waitFor()
+  assert.equal(await page.locator('.entries .entry').count(), 1)
+
+  // Present the same restricted snapshot shape as the review endpoint. No editor UI.
+  await page.route('**/api/state', (r) =>
+    r.fulfill({
+      json: {
+        reviewer: true,
+        local: false,
+        collaboration: false,
+        user: 'reviewer@example.org',
+        studies: [
+          {
+            id: ideaId,
+            title: 'Sample study',
+            question: '',
+            topic: '',
+            author: '',
+            createdAt: '',
+            updatedAt: '',
+            revision: 0,
+            status: 'review',
+            joint: 0,
+          },
+        ],
+        entries: [stored],
+        discussions: thread,
+        files: [],
+        approvals: [],
+        history: [],
+        sources: [],
+        sourceLinks: [],
+        assessments: [],
+        agenda: [],
+        development: [],
+      },
+    }),
+  )
+  await page.goto('http://127.0.0.1:8791/#/journal/' + trialId)
+  await page.reload()
+  await page.locator('.review-desk .discussion-post').last().waitFor()
+  await page.setViewportSize({ width: 320, height: 760 })
+  await button('Deutsch')
+  await page.getByRole('heading', { name: 'Geteilte Tests' }).waitFor()
+  assert.equal(await page.locator('nav, .rail, .approvals, .tabs, [download]').count(), 0)
+  assert.equal(await page.locator('.trial-row').count(), 1)
+  await trial.locator('.discussion-reply').last().click()
+  await composer.locator('textarea').fill('Entwurf')
+  await trial.locator('.trial-toggle').click()
+  await trial.locator('.trial-toggle').click()
+  await button('English')
+  assert.equal(await composer.locator('textarea').inputValue(), 'Entwurf')
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+  await page.goto('http://127.0.0.1:8791/#/journal/' + experiment.id)
+  await page.getByText('This test is unavailable.').waitFor()
+  assert.deepEqual(failures, [])
+  console.log('OK · conversaciones recientes, búsqueda y revisión limitada en móvil con borrador')
 } catch (e) {
   await page.screenshot({ path: 'test-results/smoke-error.png' })
   console.error(failures, await page.locator('[role=alert]').allTextContents())

@@ -62,8 +62,13 @@ function sample() {
         body: 'Δt ≠ 0',
         kind: 'finding',
         verdict: 'observation',
+        trialOutcome: null,
+        trialSummary: null,
+        trialLimit: null,
+        trialSource: null,
       },
     ],
+    discussions: [],
     files: Array.from(contents, ([id, blob]) => ({
       ...stamp,
       studyId,
@@ -135,8 +140,30 @@ test('exporta y lee una copia vacía sin solicitar adjuntos', async () => {
   assert.deepEqual(await readBackup(blob, assert.fail), empty)
 })
 
-test('conserva Unicode, historial y archivos homónimos con sus propios datos y sumas SHA-256', async () => {
+test('conserva Unicode, historial, conversaciones y archivos homónimos con sus sumas SHA-256', async () => {
   const records = sample()
+  const { author, createdAt } = records.entries[0]
+  records.entries.push({
+    ...records.entries[0],
+    id: 'test1',
+    kind: 'experiment',
+    verdict: null,
+    trialOutcome: 'negative',
+    trialSummary: 'Predicción descartada',
+    trialLimit: 'Sólo para la serie A',
+    trialSource: 'serie.csv',
+  })
+  records.discussions.push(
+    { id: 'p2', entryId: 'test1', parentId: 'p1', body: 'Sólo la A', author, createdAt },
+    {
+      id: 'p1',
+      entryId: 'test1',
+      parentId: null,
+      body: '¿Y la serie B?',
+      author: 'b@example.org',
+      createdAt,
+    },
+  )
   const progress = []
   const blob = await writeBackup(records, markdown, load, signal, (...args) => progress.push(args))
   assert.deepEqual(progress, [
@@ -148,7 +175,7 @@ test('conserva Unicode, historial y archivos homónimos con sus propios datos y 
   assert.equal(await parts.get('bitacora.md').text(), markdown)
   assert.deepEqual(JSON.parse(await parts.get('records.json').text()), records)
   const manifest = JSON.parse(await parts.get('manifest.json').text())
-  assert.equal(manifest.version, 4)
+  assert.equal(manifest.version, 5)
   assert.deepEqual(manifest.items.map((item) => item.path).sort(), [
     'attachments/a.csv',
     'attachments/b.csv',
@@ -181,9 +208,14 @@ test('conserva Unicode, historial y archivos homónimos con sus propios datos y 
   for (const [id, data] of contents) assert.equal(restored.get(id), await data.text())
 })
 
-test('lee v1 a v3 sin inferir fechas de inicio y exige las listas propias de cada versión', async () => {
+test('lee v1 a v4 sin inferir fechas ni resultados de pruebas y exige el esquema de cada versión', async () => {
   const records = sample()
-  const { development, ...v3 } = records
+  const { discussions, ...v4 } = structuredClone(records)
+  for (const entry of v4.entries) {
+    for (const field of ['trialOutcome', 'trialSummary', 'trialLimit', 'trialSource'])
+      delete entry[field]
+  }
+  const { development, ...v3 } = v4
   const { agenda, ...v2 } = v3
   const { studies, history, entries, files, approvals } = v2
   const legacy = { studies, history, entries, files, approvals }
@@ -212,21 +244,24 @@ test('lee v1 a v3 sin inferir fechas de inicio y exige las listas propias de cad
   assert.deepEqual(restoredFiles, ['a', 'b'])
   assert.deepEqual(restored, {
     ...legacy,
+    entries: records.entries,
+    discussions,
     sources: [],
     sourceLinks: [],
     assessments: [],
     agenda: [],
     development: [],
   })
-  assert.deepEqual(await readBackup(await fixture(2, v2)), { ...v2, agenda: [], development: [] })
-  assert.deepEqual(await readBackup(await fixture(3, v3)), { ...v3, development: [] })
+  assert.deepEqual(await readBackup(await fixture(2, v2)), { ...records, agenda: [], development: [] })
+  assert.deepEqual(await readBackup(await fixture(3, v3)), { ...records, development: [] })
+  assert.deepEqual(await readBackup(await fixture(4, v4)), records)
   assert.deepEqual(
     await readBackup(await writeBackup(restored, markdown, load, signal, () => {})),
     restored,
   )
   await assert.rejects(
     writeBackup(legacy, markdown, load, signal, () => {}),
-    /diez listas/,
+    /once listas/,
   )
   for (const [version, invalid] of [
     [1, records],
@@ -243,12 +278,17 @@ test('lee v1 a v3 sin inferir fechas de inicio y exige las listas propias de cad
     [3, { ...v3, agenda: [...agenda, ...agenda] }],
     [3, records],
     [4, v3],
-    [4, { ...records, development: null }],
-    [4, { ...records, development: [...development, ...development] }],
-    [4, { ...records, development: [{ ...development[0], studyId: 'missing' }] }],
-    [4, { ...records, development: [{ ...development[0], startedOn: '2025-02-29' }] }],
-    [4, { ...records, development: [{ ...development[0], extra: true }] }],
-    [5, records],
+    [4, { ...v4, development: null }],
+    [4, { ...v4, development: [...development, ...development] }],
+    [4, { ...v4, development: [{ ...development[0], studyId: 'missing' }] }],
+    [4, { ...v4, development: [{ ...development[0], startedOn: '2025-02-29' }] }],
+    [4, { ...v4, development: [{ ...development[0], extra: true }] }],
+    [4, { ...v4, entries: records.entries }],
+    [4, records],
+    [5, v4],
+    [5, { ...records, entries: v4.entries }],
+    [5, { ...records, discussions: null }],
+    [6, records],
   ]) {
     const delivered = []
     await assert.rejects(

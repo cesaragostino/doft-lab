@@ -1,9 +1,32 @@
 import { resultTemplate } from './resultTemplate'
 import { useState, type FormEvent } from 'react'
 import { Check, Eye, PencilLine, Upload, Save, Paperclip } from 'lucide-react'
-import { kinds, statuses, verdicts, type Kind, type Study, type Status, type Verdict } from '../shared'
+import {
+  trialOutcomes,
+  trialLimits,
+  type TrialOutcome,
+  type Entry,
+  kinds,
+  statuses,
+  verdicts,
+  type Kind,
+  type Study,
+  type Status,
+  type Verdict,
+} from '../shared'
 import { Modal, Markdown, isImage, pending, type Panel, type Lab } from './components'
-import { errorMessage, fileUrl, kindName, request, statusName, t, verdictName } from './data'
+import {
+  trialOrigin,
+  trialScope,
+  trialLabel,
+  errorMessage,
+  fileUrl,
+  kindName,
+  request,
+  statusName,
+  t,
+  verdictName,
+} from './data'
 
 export function Editor({
   lab,
@@ -28,7 +51,16 @@ export function Editor({
   const [status, setStatus] = useState<Status>(edit?.status ?? 'idea')
   const [joint, setJoint] = useState(edit ? !!edit.joint : lab.data.collaboration)
   const selected = lab.studies.find((s) => s.id === studyId)
-  const [kind, setKind] = useState<Kind>(panel.mode === 'entry' && panel.finding ? 'finding' : 'note')
+  const trial = panel.mode === 'entry' && panel.trial
+  const [outcome, setOutcome] = useState<TrialOutcome | ''>('')
+  const [trialSummary, setSummary] = useState('')
+  const [trialLimit, setLimit] = useState('')
+  const [trialSource, setSource] = useState('')
+  const [kind, setKind] = useState<Kind>(
+    trial ? 'experiment' : panel.mode === 'entry' && panel.finding ? 'finding' : 'note',
+  )
+  const structured = kind === 'experiment' && !!(trial || outcome)
+  const incomplete = structured && (!outcome || !trialSummary.trim() || !trialLimit.trim())
   const blocked =
     editor === 'entry' &&
     selected &&
@@ -50,12 +82,14 @@ export function Editor({
         ? t('Adjuntar archivo', 'Attach file', 'Datei anhängen')
         : editor === 'approve'
           ? t('Aprobar versión', 'Approve revision', 'Version freigeben')
-          : kind === 'finding'
-            ? t('Nuevo hallazgo', 'New finding', 'Neuer Befund')
-            : t('Nueva entrada', 'New entry', 'Neuer Eintrag')
+          : trial
+            ? t('Nueva prueba', 'New test', 'Neuer Test')
+            : kind === 'finding'
+              ? t('Nuevo hallazgo', 'New finding', 'Neuer Befund')
+              : t('Nueva entrada', 'New entry', 'Neuer Eintrag')
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    if (busy || blocked) return
+    if (busy || blocked || incomplete) return
     setBusy(true)
     setError('')
     let path = ''
@@ -75,15 +109,17 @@ export function Editor({
         )
         path = '/study/' + updated.id
       } else if (editor === 'entry') {
-        await request('entries', 'POST', {
+        const saved = await request<Entry>('entries', 'POST', {
           studyId,
           revision: selected?.revision,
           title,
           body,
           kind,
+          ...(structured ? { trialOutcome: outcome, trialSummary, trialLimit, trialSource } : {}),
           verdict: kind === 'finding' ? verdict : null,
         })
-        if (st) path = '/study/' + studyId + (kind === 'finding' ? '/findings' : '/journal')
+        if (structured) path = '/study/' + studyId + '/trials/' + saved.id
+        else if (st) path = '/study/' + studyId + (kind === 'finding' ? '/findings' : '/journal')
         else path = kind === 'finding' ? '/findings' : '/journal'
       } else if (editor === 'upload') {
         if (!file) throw new Error('Elegí un archivo.')
@@ -123,6 +159,10 @@ export function Editor({
       (title !== (edit?.title ?? '') ||
         body !== (edit?.question ?? '') ||
         file ||
+        outcome ||
+        trialSummary ||
+        trialLimit ||
+        trialSource ||
         topic !== (edit?.topic ?? '') ||
         status !== (edit?.status ?? 'idea'))
     )
@@ -150,7 +190,9 @@ export function Editor({
           {canWrite && (
             <>
               <label>
-                {t('Título', 'Title', 'Titel')}
+                {trial
+                  ? t('Pregunta de la prueba', 'Test question', 'Fragestellung des Tests')
+                  : t('Título', 'Title', 'Titel')}
                 <input
                   data-start
                   required
@@ -162,7 +204,9 @@ export function Editor({
                       ? t('Nombre de la idea', 'Idea title', 'Titel der Idee')
                       : editor === 'study'
                         ? t('Nombre del estudio', 'Study name', 'Name der Studie')
-                        : t('Título de la entrada', 'Entry title', 'Titel des Eintrags')
+                        : trial
+                          ? t('¿Qué se puso a prueba?', 'What was tested?', 'Was wurde geprüft?')
+                          : t('Título de la entrada', 'Entry title', 'Titel des Eintrags')
                   }
                 />
               </label>
@@ -207,7 +251,11 @@ export function Editor({
                   <>
                     <label>
                       {t('Tipo de entrada', 'Entry type', 'Art des Eintrags')}
-                      <select value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
+                      <select
+                        disabled={!!trial}
+                        value={kind}
+                        onChange={(e) => setKind(e.target.value as Kind)}
+                      >
                         {kinds.map((k) => (
                           <option key={k} value={k}>
                             {kindName[k]}
@@ -215,6 +263,28 @@ export function Editor({
                         ))}
                       </select>
                     </label>
+                    {kind === 'experiment' && (
+                      <label>
+                        {t('Resultado de la prueba', 'Test outcome', 'Testergebnis')}
+                        <select
+                          name="trialOutcome"
+                          required={!!trial}
+                          value={outcome}
+                          onChange={(e) => setOutcome(e.target.value as TrialOutcome | '')}
+                        >
+                          <option value="">
+                            {trial
+                              ? t('Elegir resultado', 'Choose outcome', 'Ergebnis wählen')
+                              : t('Sin clasificar', 'Unclassified', 'Nicht eingestuft')}
+                          </option>
+                          {trialOutcomes.map((o) => (
+                            <option key={o} value={o}>
+                              {trialLabel(o)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
                     {kind === 'finding' && (
                       <label>
                         {t('Resultado', 'Outcome', 'Ergebnis')}
@@ -230,6 +300,53 @@ export function Editor({
                   </>
                 )}
               </div>
+              {structured && (
+                <>
+                  <label>
+                    {t('Resultado en una frase', 'Result in one sentence', 'Ergebnis in einem Satz')}
+                    <textarea
+                      name="trialSummary"
+                      className="trial-field"
+                      rows={2}
+                      maxLength={trialLimits.trialSummary}
+                      required
+                      value={trialSummary}
+                      onChange={(e) => setSummary(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    {trialScope()}
+                    <textarea
+                      name="trialLimit"
+                      className="trial-field"
+                      rows={2}
+                      maxLength={trialLimits.trialLimit}
+                      required
+                      value={trialLimit}
+                      onChange={(e) => setLimit(e.target.value)}
+                      placeholder={t(
+                        '¿Qué permite concluir esta medición y qué queda abierto?',
+                        'What does the measurement establish and what is still open?',
+                        'Was zeigt die Messung und was bleibt offen?',
+                      )}
+                    />
+                  </label>
+                  <label>
+                    {trialOrigin()}
+                    <input
+                      name="trialSource"
+                      maxLength={trialLimits.trialSource}
+                      value={trialSource}
+                      onChange={(e) => setSource(e.target.value)}
+                      placeholder={t(
+                        'Sección, versión o archivo (opcional)',
+                        'Section, revision or file (optional)',
+                        'Abschnitt, Version oder Datei (optional)',
+                      )}
+                    />
+                  </label>
+                </>
+              )}
               {editor === 'study' && !edit && lab.data.collaboration && (
                 <label>
                   {t('Acuerdo del estudio', 'Study agreement', 'Freigaberegelung')}
@@ -279,7 +396,13 @@ export function Editor({
                           'Question and original idea',
                           'Fragestellung und ursprüngliche Idee',
                         )
-                      : t('Contenido', 'Text', 'Text')}
+                      : structured
+                        ? t(
+                            'Método, datos y lectura',
+                            'Method, data and interpretation',
+                            'Methode, Daten und Auswertung',
+                          )
+                        : t('Contenido', 'Text', 'Text')}
                   </label>
                   <button className="link" type="button" onClick={() => setPreview(!preview)}>
                     {preview ? <PencilLine /> : <Eye />}
@@ -464,7 +587,7 @@ export function Editor({
               </button>
               <button
                 className="primary"
-                disabled={busy || blocked || (canWrite && (!body.trim() || !title.trim()))}
+                disabled={busy || blocked || incomplete || (canWrite && (!body.trim() || !title.trim()))}
                 type="submit"
               >
                 {editor === 'upload' ? <Upload /> : editor === 'approve' ? <Check /> : <Save />}

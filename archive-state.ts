@@ -1,5 +1,13 @@
-import { kinds, statuses, verdicts } from './shared.ts'
-import type { State, Study } from './shared.ts'
+import {
+  discussionLimit,
+  kinds,
+  statuses,
+  trialLimits,
+  trialOutcomes,
+  validTrial,
+  verdicts,
+} from './shared.ts'
+import type { DiscussionPost, Entry, State, Study, TrialFields } from './shared.ts'
 import { parseAgenda } from './agenda.ts'
 import { isCalendarDay, maxCalendarDay } from './development.ts'
 import {
@@ -11,10 +19,14 @@ import {
   type Evidence,
 } from './evidence.ts'
 
-type LegacyRecords = Pick<State, 'studies' | 'history' | 'entries' | 'files' | 'approvals'>
+type LegacyRecords = Pick<State, 'studies' | 'history' | 'files' | 'approvals'> & {
+  entries: Omit<Entry, keyof TrialFields>[]
+}
 type EvidenceRecords = LegacyRecords & Evidence
 type AgendaRecords = EvidenceRecords & Pick<State, 'agenda'>
-export type RecordsSnapshot = AgendaRecords & Pick<State, 'development'>
+type DevelopmentRecords = AgendaRecords & Pick<State, 'development'>
+export type RecordsSnapshot = Omit<DevelopmentRecords, 'entries'> &
+  Pick<State, 'entries' | 'discussions'>
 
 type Check = (v: unknown) => boolean
 type Rules<T> = { [K in keyof T]: Check }
@@ -118,7 +130,7 @@ const v3Tables = {
   },
 } satisfies TableRules<AgendaRecords>
 
-const tables = {
+const v4Tables = {
   ...v3Tables,
   development: {
     ...stamp,
@@ -126,6 +138,22 @@ const tables = {
     revision: positiveInt,
     startedOn: (v) => v === null || isCalendarDay(v),
   },
+} satisfies TableRules<DevelopmentRecords>
+
+const nullable =
+  (check: Check): Check =>
+  (v) =>
+    v === null || check(v)
+const tables = {
+  ...v4Tables,
+  entries: {
+    ...legacyTables.entries,
+    trialOutcome: nullable(oneOf(trialOutcomes)),
+    trialSummary: nullable(text(trialLimits.trialSummary)),
+    trialLimit: nullable(text(trialLimits.trialLimit)),
+    trialSource: nullable(text(trialLimits.trialSource)),
+  },
+  discussions: { ...stamp, id, entryId: id, parentId: nullable(id), body: text(discussionLimit) },
 } satisfies TableRules<RecordsSnapshot>
 
 // Restore uses only these trusted identifiers, in foreign-key dependency order.
@@ -143,7 +171,7 @@ function exact(value: unknown, schema: object): value is Record<string, unknown>
   )
 }
 
-export function decodeRecords(value: unknown, version: 1 | 2 | 3 | 4): RecordsSnapshot {
+export function decodeRecords(value: unknown, version: 1 | 2 | 3 | 4 | 5): RecordsSnapshot {
   if (version === 1) {
     if (!exact(value, legacyTables)) throw new Error('La copia v1 debe contener cinco listas.')
     value = { ...value, sources: [], sourceLinks: [], assessments: [] }
@@ -155,13 +183,23 @@ export function decodeRecords(value: unknown, version: 1 | 2 | 3 | 4): RecordsSn
   if (version === 1 || version === 2 || version === 3) {
     if (!exact(value, v3Tables)) throw new Error('La copia v3 debe contener nueve listas.')
     value = { ...value, development: [] }
-  } else if (version !== 4) throw new Error('Versión de copia desconocida.')
+  }
+  if ([1, 2, 3, 4].includes(version)) {
+    if (!exact(value, v4Tables)) throw new Error('La copia v4 debe contener diez listas.')
+    if (!Array.isArray(value.entries)) throw new Error('Se esperaba una lista en entries.')
+    const entries = value.entries.map((row, i) => {
+      if (!exact(row, legacyTables.entries))
+        throw new Error(`Campos incorrectos en entries, fila ${i + 1}.`)
+      return { ...row, trialOutcome: null, trialSummary: null, trialLimit: null, trialSource: null }
+    })
+    value = { ...value, entries, discussions: [] }
+  } else if (version !== 5) throw new Error('Versión de copia desconocida.')
   validateRecords(value)
   return value
 }
 
 function validateShape(value: unknown): asserts value is RecordsSnapshot {
-  if (!exact(value, tables)) throw new Error('La copia v4 debe contener diez listas.')
+  if (!exact(value, tables)) throw new Error('La copia v5 debe contener once listas.')
   for (const [table, rules] of Object.entries(tables)) {
     const rows = value[table]
     if (!Array.isArray(rows)) throw new Error(`Se esperaba una lista en ${table}.`)
@@ -173,6 +211,34 @@ function validateShape(value: unknown): asserts value is RecordsSnapshot {
       }
     }
   }
+}
+
+// Insert parents first, preserving the original order when possible (timestamps can tie).
+// Walk each chain iteratively to avoid recursion limits on deeply nested replies.
+export function orderDiscussions(posts: DiscussionPost[]) {
+  const byId = new Map(posts.map((post) => [post.id, post]))
+  if (byId.size !== posts.length) throw new Error('Hay comentarios duplicados.')
+  const ordered = new Map<string, DiscussionPost>()
+  const visiting = new Set<string>()
+  for (const start of posts) {
+    let post = start
+    const chain: DiscussionPost[] = []
+    while (!ordered.has(post.id)) {
+      if (visiting.has(post.id)) throw new Error('Hay un ciclo en los comentarios de prueba.')
+      visiting.add(post.id)
+      chain.push(post)
+      if (post.parentId === null) break
+      const parent = byId.get(post.parentId)
+      if (!parent || parent.entryId !== post.entryId)
+        throw new Error('Una respuesta debe citar un comentario de la misma prueba.')
+      post = parent
+    }
+    for (const item of chain.reverse()) {
+      visiting.delete(item.id)
+      ordered.set(item.id, item)
+    }
+  }
+  return [...ordered.values()]
 }
 
 export function validateRecords(value: unknown): asserts value is RecordsSnapshot {
@@ -249,6 +315,7 @@ export function validateRecords(value: unknown): asserts value is RecordsSnapsho
     entries.set(e.id, e)
     if ((e.kind === 'finding') !== (e.verdict !== null))
       throw new Error('Cada hallazgo necesita un resultado y sólo los hallazgos lo admiten.')
+    if (!validTrial(e)) throw new Error('Los datos de una prueba son inválidos.')
     const study = studies.get(e.studyId)
     // The migration kept unversioned entries on the original, individual studies.
     if (!study || (e.revision === null ? study.joint : e.revision > study.revision))
@@ -260,6 +327,12 @@ export function validateRecords(value: unknown): asserts value is RecordsSnapsho
     )
       throw new Error('Una entrada conjunta requiere dos aprobaciones distintas para su versión.')
   }
+
+  for (const post of value.discussions) {
+    if (entries.get(post.entryId)?.kind !== 'experiment')
+      throw new Error('Un comentario debe corresponder a una prueba.')
+  }
+  orderDiscussions(value.discussions)
 
   const files = new Set<string>()
   for (const f of value.files) {

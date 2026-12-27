@@ -14,6 +14,7 @@ import {
   History,
   ListChecks,
   NotebookText,
+  FlaskConical,
   Target,
   Database,
   Paperclip,
@@ -23,7 +24,18 @@ import {
 import type { Study } from '../shared'
 import { clock, type Source } from '../evidence'
 import { Studies, type Lab } from './components'
-import { t, localizedMarkdown, kindName, fileUrl, dayLabel, duration, inProgress, waiting } from './data'
+import {
+  trialsName,
+  trialLabel,
+  t,
+  localizedMarkdown,
+  kindName,
+  fileUrl,
+  dayLabel,
+  duration,
+  inProgress,
+  waiting,
+} from './data'
 import { formatNumber } from './evidenceLabels'
 import { timeKey } from './TimeComparison'
 import { treeGroups, type Branch, type StudyProgress } from './studyTree'
@@ -45,7 +57,7 @@ function groupName(phase: Branch) {
     closed: t('Cerrados', 'Closed', 'Abgeschlossen'),
   }[phase]
 }
-type Folder = 'entries' | 'sources' | 'files'
+type Folder = 'trials' | 'entries' | 'sources' | 'files'
 function initial() {
   return { recent: false, collapsed: [] as Branch[], opened: '', folder: '' as Folder | '', cut: '' }
 }
@@ -140,6 +152,7 @@ function Contents({
   const id = study.id,
     data = lab.data
   const notes = data.entries.filter((e) => e.studyId === id)
+  const trials = notes.filter((e) => e.kind === 'experiment').reverse()
   const entries = new Set(notes.map((e) => e.id))
   const reports = new Set(data.assessments.filter((a) => entries.has(a.entryId)).map((a) => a.entryId))
   const linked = new Set(data.sourceLinks.filter((s) => s.studyId === id).map((s) => s.sourceId))
@@ -203,6 +216,25 @@ function Contents({
           : t('Abrir propuesta', 'Open proposal', 'Vorschlag öffnen')}
         <ArrowUpRight />
       </a>
+      {branch(
+        'trials',
+        FlaskConical,
+        trialsName(),
+        trials.length,
+        <>
+          <a className="tree-more" href={'#/study/' + id + '/trials'}>
+            {t('Ver todas las pruebas', 'View all tests', 'Alle Tests anzeigen')}
+            <ArrowUpRight />
+          </a>
+          {trials.map((e) => (
+            <a className="tree-leaf" key={e.id} href={'#/study/' + id + '/trials/' + e.id}>
+              <span>{lab.label('title', e.title)}</span>
+              <small>{e.trialOutcome ? trialLabel(e.trialOutcome) : kindName.experiment}</small>
+              <ArrowUpRight />
+            </a>
+          ))}
+        </>,
+      )}
       {branch(
         'entries',
         NotebookText,

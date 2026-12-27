@@ -3,7 +3,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { checksum } from '../archive.ts'
-import { archiveColumns as columns } from '../archive-state.ts'
+import { archiveColumns as columns, orderDiscussions } from '../archive-state.ts'
 import local from '../worker/local.ts'
 import { localCommands, localConfig, restoreDirectory } from './local-config.mjs'
 import { readBackup } from './read-backup.mjs'
@@ -24,7 +24,7 @@ async function populate(env, blob) {
     const sql =
       'INSERT INTO ' + table + ' (' + keys.join(',') + ') VALUES (' + keys.map(() => '?').join(',') + ')'
     const statement = env.DB.prepare(sql)
-    const rows = records[table]
+    const rows = table === 'discussions' ? orderDiscussions(records.discussions) : records[table]
     for (let i = 0; i < rows.length; i += 50) {
       await env.DB.batch(
         rows.slice(i, i + 50).map((row) => statement.bind(...keys.map((key) => row[key]))),
@@ -98,6 +98,7 @@ try {
       count(records.studies, 'estudio', 'estudios'),
       count(records.history, 'versión anterior', 'versiones anteriores'),
       count(records.entries, 'entrada', 'entradas'),
+      count(records.discussions, 'comentario de prueba', 'comentarios de pruebas'),
       count(records.approvals, 'aprobación', 'aprobaciones'),
       count(records.files, 'adjunto', 'adjuntos'),
       count(records.sources, 'fuente', 'fuentes'),

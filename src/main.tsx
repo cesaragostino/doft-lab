@@ -40,6 +40,7 @@ import { studyProgress } from './studyTree'
 import { useToday } from './Development'
 import { useBrowserState } from './StudyBrowser'
 import { EvidencePage } from './Evidence'
+import { ReviewDesk } from './Trials'
 import { Editor } from './Form'
 import { Overview, Collection, Details, PendingIdeas, type Page, labels } from './pages'
 import { t, language, subscribeLanguage, errorMessage, author, avatar, request, demo } from './data'
@@ -49,6 +50,7 @@ import './base.css'
 import './layout.css'
 import './language.css'
 import './pending.css'
+import './trials.css'
 
 document.documentElement.lang = language
 const Repository = lazy(() => import('./Repository'))
@@ -150,6 +152,11 @@ function App() {
   for (const item of [...data.entries, ...data.files]) {
     if (item.createdAt > (latest.get(item.studyId) ?? '')) latest.set(item.studyId, item.createdAt)
   }
+  const byEntry = new Map(data.entries.map((e) => [e.id, e.studyId]))
+  for (const post of data.discussions ?? []) {
+    const studyId = byEntry.get(post.entryId)
+    if (studyId && post.createdAt > (latest.get(studyId) ?? '')) latest.set(studyId, post.createdAt)
+  }
   const studies = [...data.studies].sort((a, b) => latest.get(b.id)!.localeCompare(latest.get(a.id)!))
   const pin = (id: string) => {
     const next = pinned.includes(id) ? pinned.filter((i) => i !== id) : [id, ...pinned]
@@ -177,6 +184,7 @@ function App() {
   }
   const ideas = ideaHistory(data)
   const lab = {
+    reload,
     today,
     progress: studyProgress(data, ideas),
     data,
@@ -189,6 +197,10 @@ function App() {
     notify,
     ...catalog(language),
   } satisfies Lab
+  if (data.reviewer)
+    return (
+      <ReviewDesk lab={lab} item={section === 'journal' ? id : tab === 'trials' ? item : undefined} />
+    )
   const pins = pinned.map((id) => studies.find((s) => s.id === id)).filter((s) => !!s)
   const mode = demo
     ? t('Demo local', 'Local demo', 'Lokale Demo')
@@ -351,7 +363,15 @@ function App() {
             <EntryArticle lab={lab} entry={reading} />
           ) : detail ? (
             study ? (
-              <Details reload={reload} ideas={ideas} key={study.id} lab={lab} study={study} tab={tab} />
+              <Details
+                reload={reload}
+                ideas={ideas}
+                key={study.id}
+                lab={lab}
+                study={study}
+                tab={tab}
+                item={item}
+              />
             ) : (
               <Empty action={labels.studies} onAction={() => go('/studies')}>
                 {t('No se encontró ese estudio.', 'Study not found.', 'Studie nicht gefunden.')}

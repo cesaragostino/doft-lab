@@ -1,3 +1,4 @@
+import { Trials, RecentThreads } from './Trials'
 import { useState } from 'react'
 import {
   ArrowRight,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react'
 import { kinds, statuses, verdicts, type Study, type Entry } from '../shared'
 import {
+  trialsName,
   author,
   date,
   kindName,
@@ -30,6 +32,7 @@ import {
   inProgress,
 } from './data'
 import {
+  entryMatches,
   type Lab,
   Studies,
   StudyIcon,
@@ -221,6 +224,7 @@ export function Overview({ lab, ideas, browser }: { lab: Lab; ideas: Ideas; brow
         </div>
         <aside className="minor">
           {!showFocus && <FocusCard lab={lab} items={ideas.plan ?? []} />}
+          <RecentThreads lab={lab} />
           <section className="box recent">
             <div className="boxhead">
               <h2>{t('Bitácora reciente', 'Recent journal', 'Letzte Einträge')}</h2>
@@ -492,10 +496,11 @@ export function Collection({ lab, page, st }: { lab: Lab; page: Page; st?: Study
           : s.status === option)) &&
       match(lab.terms('title', s.title) + ' ' + lab.terms('topic', s.topic) + ' ' + s.question),
   )
+  const matchesEntry = entryMatches(lab, query)
   const entries = baseEntries.filter(
     (e) =>
       (!option || (page === 'findings' ? e.verdict : e.kind) === option) &&
-      match(lab.terms('title', e.title) + ' ' + e.body + ' ' + names.get(e.studyId)),
+      (matchesEntry(e) || match(names.get(e.studyId) ?? '')),
   )
   const full =
     page === 'files' ? baseFiles.length : page === 'studies' ? studies.length : baseEntries.length
@@ -598,12 +603,14 @@ export function Details({
   lab,
   study: st,
   tab,
+  item,
   ideas,
 }: {
   lab: Lab
   reload: () => Promise<void>
   study: Study
   tab: string
+  item?: string
   ideas: Ideas
 }) {
   const idea = ideas.origins.has(st.id)
@@ -613,10 +620,11 @@ export function Details({
   const pinned = lab.pinned.includes(st.id)
   const approvals = signatures(lab, st)
   const approved = approvals.some((a) => a.author === lab.data.user)
-  const current: Page = tab === 'files' || tab === 'findings' ? tab : 'journal'
+  const current = tab === 'trials' || tab === 'files' || tab === 'findings' ? tab : 'journal'
   const entries = lab.data.entries.filter((e) => e.studyId === st.id)
   const totals = {
     journal: entries.length,
+    trials: entries.filter((e) => e.kind === 'experiment').length,
     findings: entries.filter((e) => e.kind === 'finding').length,
     files: lab.data.files.filter((f) => f.studyId === st.id).length,
   }
@@ -657,11 +665,29 @@ export function Details({
           <small>
             v{st.revision} · {date(st.updatedAt, true)} · {author(st.author)}
           </small>
+          {current !== 'trials' && (
+            <a href={'#/study/' + st.id + '/trials'} className="link">
+              {trialsName()} · {totals.trials} <ArrowUpRight size={15} />
+            </a>
+          )}
         </div>
         {idea && !work && st.status === 'idea' && (
           <DevelopmentControl lab={lab} study={st} reload={reload} />
         )}
-        <Markdown value={st.question} />
+        {current === 'trials' ? (
+          <details className="trial-context">
+            <summary>
+              {t(
+                'Pregunta y contexto del estudio',
+                'Study question and context',
+                'Fragestellung und Kontext',
+              )}
+            </summary>
+            <Markdown value={st.question} />
+          </details>
+        ) : (
+          <Markdown value={st.question} />
+        )}
         <div className="inline es-links">
           {totals.files > 0 && (
             <a className="link" href={'#/repo/' + st.id}>
@@ -765,15 +791,34 @@ export function Details({
       </section>
       <div className="heading tabs">
         <nav>
-          {(['journal', 'findings', 'files'] as const).map((k) => (
-            <a key={k} className={k === current ? 'selected' : ''} href={'#/study/' + st.id + '/' + k}>
-              {labels[k]} <small>{totals[k]}</small>
+          {(['journal', 'trials', 'findings', 'files'] as const).map((k) => (
+            <a
+              key={k}
+              aria-current={k === current ? 'page' : undefined}
+              className={k === current ? 'selected' : ''}
+              href={'#/study/' + st.id + '/' + k}
+            >
+              {k === 'trials' ? trialsName() : labels[k]} <small>{totals[k]}</small>
             </a>
           ))}
         </nav>
-        <Create lab={lab} page={current} st={st} />
+        {current === 'trials' ? (
+          <button
+            className="primary"
+            onClick={() => lab.show({ mode: 'entry', study: st, trial: true })}
+          >
+            <Plus />
+            {t('Nueva prueba', 'New test', 'Neuer Test')}
+          </button>
+        ) : (
+          <Create lab={lab} page={current} st={st} />
+        )}
       </div>
-      <Collection key={current} lab={lab} st={st} page={current} />
+      {current === 'trials' ? (
+        <Trials lab={lab} study={st} item={item} />
+      ) : (
+        <Collection key={current} lab={lab} st={st} page={current} />
+      )}
     </>
   )
 }
