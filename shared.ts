@@ -1,5 +1,7 @@
 import type { Evidence } from './evidence.ts'
 export const statuses = ['idea', 'active', 'review', 'closed'] as const
+export const studyOutcomes = ['achieved', 'partial', 'failed', 'inconclusive'] as const
+export type StudyOutcome = (typeof studyOutcomes)[number]
 export const kinds = ['note', 'hypothesis', 'experiment', 'finding', 'comment'] as const
 export const verdicts = ['observation', 'supported', 'inconclusive', 'unsupported', 'withdrawn'] as const
 export const trialOutcomes = ['positive', 'negative', 'undetected', 'inconclusive'] as const
@@ -47,6 +49,7 @@ export interface Study {
   question: string
   topic: string
   status: Status
+  studyOutcome: StudyOutcome | null
   createdAt: string
   updatedAt: string
   author: string

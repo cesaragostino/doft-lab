@@ -10,11 +10,13 @@ import {
 } from '../evidence.ts'
 import { isCalendarDay, maxCalendarDay } from '../development.ts'
 import { parseAgenda } from '../agenda.ts'
+import { readGlossary } from '../glossary.ts'
 import { readLabels } from '../record-labels.ts'
 import {
   validImageHeader,
   kinds,
   statuses,
+  studyOutcomes,
   verdicts,
   discussionLimit,
   trialLimits,
@@ -136,8 +138,8 @@ async function readBody(request: Request, multipart = false) {
 
 // Keep the private catalog out of static assets, application state, and exports.
 // The caller has passed the same authorization checks as for reading records.
-async function labels(env: LabEnv) {
-  const key = 'presentation/labels.json'
+async function presentation(env: LabEnv, section: 'labels' | 'glossary', reviewer = false) {
+  const key = 'presentation/' + section + '.json'
   const max = 512 * 1024
   try {
     const blob = env.ATTACHMENTS
@@ -158,7 +160,11 @@ async function labels(env: LabEnv) {
         }
         text += decoder.decode(value, { stream: true })
       }
-      return Response.json(readLabels(JSON.parse(text + decoder.decode())), { headers })
+      const decoded = JSON.parse(text + decoder.decode())
+      return Response.json(
+        section === 'glossary' ? readGlossary(decoded, reviewer) : readLabels(decoded),
+        { headers },
+      )
     }
   } catch {
     // A missing or malformed translation must not hide the canonical records.
@@ -268,6 +274,7 @@ async function reviewerState(db: D1Database, user: string, trials: readonly stri
     createdAt: '',
     updatedAt: '',
     status: 'review',
+    studyOutcome: null,
     revision: 0,
     joint: 0,
   }))
@@ -377,6 +384,8 @@ async function saveStudy(
   const question = text(data.question, 12000)
   const topic = text(data.topic, 80, true)
   const status = option(data.status, statuses)
+  const studyOutcome = data.studyOutcome == null ? null : option(data.studyOutcome, studyOutcomes)
+  if (studyOutcome && status !== 'closed') return failure(400, 'Opción no válida.')
   const now = new Date().toISOString()
   if (!studyId) {
     const id = crypto.randomUUID()
@@ -386,9 +395,9 @@ async function saveStudy(
     const joint = data.joint === true ? 1 : 0
     await db
       .prepare(
-        'INSERT INTO studies (id, title, question, topic, status, createdAt, updatedAt, author, revision, joint) VALUES (?,?,?,?,?,?,?,?,1,?)',
+        'INSERT INTO studies (id, title, question, topic, status, createdAt, updatedAt, author, revision, joint, studyOutcome) VALUES (?,?,?,?,?,?,?,?,1,?,?)',
       )
-      .bind(id, title, question, topic, status, now, now, user, joint)
+      .bind(id, title, question, topic, status, now, now, user, joint, studyOutcome)
       .run()
     return json(
       {
@@ -397,6 +406,7 @@ async function saveStudy(
         question,
         topic,
         status,
+        studyOutcome,
         createdAt: now,
         updatedAt: now,
         author: user,
@@ -407,6 +417,9 @@ async function saveStudy(
     )
   }
 
+  // Clients that predate the outcome field can edit a closed study without erasing its assessment.
+  // Reopening clears the current outcome, while history retains the closed revision.
+  const preserve = status === 'closed' && !Object.hasOwn(data, 'studyOutcome')
   // Both statements are guarded by the same revision, in one atomic D1 batch.
   const expected = revision(data.revision)
   const [, updated] = await db.batch<Study>([
@@ -415,9 +428,22 @@ async function saveStudy(
       .bind(studyId, expected),
     db
       .prepare(
-        'UPDATE studies SET title=?, question=?, topic=?, status=?, updatedAt=?, author=?, revision=revision+1 WHERE id=? AND revision=? RETURNING *',
+        `UPDATE studies SET title=?, question=?, topic=?, status=?, updatedAt=?, author=?,
+         studyOutcome=CASE WHEN ? THEN studyOutcome ELSE ? END, revision=revision+1
+         WHERE id=? AND revision=? RETURNING *`,
       )
-      .bind(title, question, topic, status, now, user, studyId, expected),
+      .bind(
+        title,
+        question,
+        topic,
+        status,
+        now,
+        user,
+        Number(preserve),
+        studyOutcome,
+        studyId,
+        expected,
+      ),
   ])
   if (!updated.results.length) return conflict()
   return json(updated.results[0])
@@ -723,6 +749,8 @@ export async function serve(
       for (const [key, value] of Object.entries(headers)) response.headers.set(key, value)
       return response
     }
+    if (method === 'GET' && path === '/api/glossary')
+      return await presentation(env, 'glossary', !!reviewTrials)
     // Explicit allowlist so new editor routes remain private by default.
     if (reviewTrials) {
       if (method === 'GET' && path === '/api/labels') return Response.json([], { headers })
@@ -732,7 +760,7 @@ export async function serve(
         return await addDiscussion(request, env.DB, user, reviewTrials)
       return failure(403, 'Acceso no permitido.')
     }
-    if (method === 'GET' && path === '/api/labels') return await labels(env)
+    if (method === 'GET' && path === '/api/labels') return await presentation(env, 'labels')
     if (method === 'GET' && path === '/api/state') return await state(env, user, local, collaboration)
     if (method === 'PUT' && path === '/api/agenda') return await saveAgenda(request, env.DB, user)
     if (method === 'PUT' && path === '/api/development')

@@ -4,6 +4,9 @@ const fields = [
   'title',
   'mapTitle',
   'mapHint',
+  'sourceName',
+  'sourceMethod',
+  'readingNote',
   'topic',
   'name',
   'method',
@@ -26,7 +29,9 @@ export function readLabels(input: unknown): Row[] {
   for (const item of input) {
     if (!item || !fields.includes(item.field)) continue
     const original = text(item.original)
-    const es = item.field === 'mapTitle' || item.field === 'mapHint' ? text(item.es) : undefined
+    const es = ['mapTitle', 'mapHint', 'sourceName', 'sourceMethod', 'readingNote'].includes(item.field)
+      ? text(item.es)
+      : undefined
     const de = text(item.de)
     const en = text(item.en)
     if (original && (de || en || es))
@@ -34,6 +39,9 @@ export function readLabels(input: unknown): Row[] {
   }
   return rows
 }
+
+type SourceRef = { id: string; name: string; method: string }
+const sourceKey = (s: SourceRef, field: 'name' | 'method') => JSON.stringify([s.id, s[field]])
 
 export function indexLabels(input: unknown) {
   const byField = new Map<Field, Map<string, Row>>()
@@ -49,7 +57,32 @@ export function indexLabels(input: unknown) {
     label(field: Field, value = '') {
       return lang === 'es' ? value : (byField.get(field)?.get(value)?.[lang] ?? value)
     },
-    mapText(field: 'mapTitle' | 'mapHint', key: string) {
+    sourceName(s: SourceRef) {
+      return byField.get('sourceName')?.get(sourceKey(s, 'name'))?.[lang] ?? this.label('name', s.name)
+    },
+    sourceMethod(s: SourceRef) {
+      return (
+        byField.get('sourceMethod')?.get(sourceKey(s, 'method'))?.[lang] ??
+        this.label('method', s.method)
+      )
+    },
+    sourceTerms(s: SourceRef) {
+      const title = byField.get('sourceName')?.get(sourceKey(s, 'name'))
+      const method = byField.get('sourceMethod')?.get(sourceKey(s, 'method'))
+      return [
+        this.terms('name', s.name),
+        this.terms('method', s.method),
+        title?.es,
+        title?.en,
+        title?.de,
+        method?.es,
+        method?.en,
+        method?.de,
+      ]
+        .filter(Boolean)
+        .join(' ')
+    },
+    mapText(field: 'mapTitle' | 'mapHint' | 'readingNote', key: string) {
       return byField.get(field)?.get(key)?.[lang]
     },
     terms(field: Field, value = '') {

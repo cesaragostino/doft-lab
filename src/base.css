@@ -859,3 +859,17 @@ main {
 .tabs small {
   margin-left: 4px;
 }
+.gl-reading-note {
+  margin: 14px 0;
+  padding: 10px 15px;
+  font-size: 13px;
+  color: #3d555d;
+  background: #eff7f6;
+  border-radius: 9px;
+}
+.gl-reading-note a {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

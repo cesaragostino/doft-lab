@@ -247,7 +247,7 @@ function EvidenceDialog({
           ) : dialog.mode === 'link' ? (
             <>
               <b>
-                {lab.label('name', dialog.source.name)} · {dialog.source.sourceVersion}
+                {lab.sourceName(dialog.source)} · {dialog.source.sourceVersion}
               </b>
               <p>{lab.label('locator', dialog.source.locator)}</p>
               <label>
@@ -485,7 +485,7 @@ function SourceCard({
     <article className={expanded ? 'ev-item' : 'box ev-item'}>
       <div className="ev-row">
         <h2>
-          {lab.label('name', s.name)} · {s.sourceVersion}
+          {lab.sourceName(s)} · {s.sourceVersion}
         </h2>
         {link && lab.studies.some((x) => !linked(lab, s, x)) && (
           <button className="secondary" onClick={link}>
@@ -496,12 +496,18 @@ function SourceCard({
       </div>
       <p>{lab.label('locator', s.locator)}</p>
       <Time v={s} />
-      <p>{lab.label('method', s.method)}</p>
+      <p>{lab.sourceMethod(s)}</p>
       <details open={expanded}>
         <summary>
           {t('Procedencia', 'Provenance', 'Herkunft')} · {date(s.createdAt)}
         </summary>
         <dl>
+          {lab.sourceName(s) !== s.name && (
+            <div>
+              <dt>{t('Nombre original', 'Original name', 'Originalname')}</dt>
+              <dd>{s.name}</dd>
+            </div>
+          )}
           {clockFields.map(
             (k) =>
               s[k] && (
@@ -586,14 +592,13 @@ export function EvidencePage(props: View) {
       (!term ||
         norm(
           [
-            lab.terms('name', s.name),
+            lab.sourceTerms(s),
             s.sourceVersion,
             s.nominal,
             number(s.nominal),
             s.tick,
             s.unit,
             lab.terms('locator', s.locator),
-            lab.terms('method', s.method),
             s.sha256,
           ].join(' '),
         ).includes(term)),
@@ -627,6 +632,18 @@ export function EvidencePage(props: View) {
         <Report lab={lab} studyId={studyId} version={version} change={change} edit={edit} />
       ) : (
         <>
+          {sources.some((s) => (all || linkedIds.has(s.id)) && lab.sourceName(s) !== s.name) && (
+            <p className="gl-reading-note">
+              {t(
+                'Los nombres identifican las redes. Los CSV conservan los rótulos originales.',
+                'Source names identify the networks. CSV files retain their original labels.',
+                'Die Namen bezeichnen die Netzwerke. CSV-Dateien enthalten die ursprünglichen Bezeichnungen.',
+              )}{' '}
+              <a href="#/glossary/networks">
+                {t('Redes y métodos', 'Networks and methods', 'Netzwerke und Methoden')}
+              </a>
+            </p>
+          )}
           <SourceDownloads lab={lab} studyId={studyId} rows={list} filtered={!!term} />
           <div className="ev-row">
             <input
@@ -669,7 +686,7 @@ export function EvidencePage(props: View) {
           )}
           <TimeComparison
             inspect={inspect}
-            translate={lab.label}
+            sourceName={(s) => lab.sourceName(s)}
             sources={list}
             selected={cut}
             select={selectCut}

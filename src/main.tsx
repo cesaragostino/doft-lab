@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect, useState, useRef, useSyncExternalStore } fro
 import { createRoot } from 'react-dom/client'
 import {
   Database,
+  BookOpenText,
   ClipboardList,
   ListTodo,
   LayoutGrid,
@@ -43,7 +44,17 @@ import { EvidencePage } from './Evidence'
 import { ReviewDesk } from './Trials'
 import { Editor } from './Form'
 import { Overview, Collection, Details, PendingIdeas, type Page, labels } from './pages'
-import { t, language, subscribeLanguage, errorMessage, author, avatar, request, demo } from './data'
+import {
+  t,
+  trialsName,
+  language,
+  subscribeLanguage,
+  errorMessage,
+  author,
+  avatar,
+  request,
+  demo,
+} from './data'
 import '@fontsource-variable/inter'
 import '@fontsource/ibm-plex-mono/latin-500.css'
 import './base.css'
@@ -53,6 +64,7 @@ import './pending.css'
 import './trials.css'
 
 document.documentElement.lang = language
+const Glossary = lazy(() => import('./Glossary'))
 const Repository = lazy(() => import('./Repository'))
 const menu = {
   home: LayoutGrid,
@@ -64,6 +76,7 @@ const menu = {
   umf: ClipboardList,
   repo: FolderGit2,
   files: Files,
+  glossary: BookOpenText,
 }
 const storeKey = 'lab.pins.' + import.meta.env.MODE
 function App() {
@@ -197,6 +210,21 @@ function App() {
     notify,
     ...catalog(language),
   } satisfies Lab
+  const glossary = (
+    <Suspense fallback={<small>{labels.glossary}…</small>}>
+      <Glossary focus={id} />
+    </Suspense>
+  )
+  if (data.reviewer && current === 'glossary')
+    return (
+      <div className="review-desk">
+        <header>
+          <a href="#/home">DOFT Lab · {trialsName()}</a>
+          <LanguagePicker />
+        </header>
+        <main>{glossary}</main>
+      </div>
+    )
   if (data.reviewer)
     return (
       <ReviewDesk lab={lab} item={section === 'journal' ? id : tab === 'trials' ? item : undefined} />
@@ -212,6 +240,7 @@ function App() {
   const counts = {
     pending: ideas.pendingCount,
     home: 0,
+    glossary: 0,
     studies: studies.length,
     journal: data.entries.length,
     sources: data.sources.length,
@@ -256,7 +285,7 @@ function App() {
                 >
                   <Icon />
                   {labels[p]}
-                  {p !== 'home' && <span>{counts[p]}</span>}
+                  {p !== 'home' && p !== 'glossary' && <span>{counts[p]}</span>}
                 </a>
               )
             })}
@@ -359,7 +388,9 @@ function App() {
           </button>
         </header>
         <main>
-          {reading ? (
+          {current === 'glossary' ? (
+            glossary
+          ) : reading ? (
             <EntryArticle lab={lab} entry={reading} />
           ) : detail ? (
             study ? (

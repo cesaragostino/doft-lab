@@ -1,3 +1,4 @@
+import { OutcomeBadge, OutcomeFilters } from './StudyOutcome'
 import { Trials, RecentThreads } from './Trials'
 import { useState } from 'react'
 import {
@@ -71,6 +72,9 @@ export const labels = {
   },
   get umf() {
     return t('Informe UMF', 'UMF report', 'UMF-Bericht')
+  },
+  get glossary() {
+    return t('Glosario', 'Glossary', 'Glossar')
   },
   get repo() {
     return t('Repositorio', 'Repository', 'Repository')
@@ -448,6 +452,7 @@ export function PendingIdeas({
                 <div className="idea-text">
                   {priority?.focus && <strong className="focus-caption">{focusName()}</strong>}
                   <b>{lab.label('title', study.title)}</b>
+                  <OutcomeBadge study={study} />
                   {started && !done && (
                     <span className="dev-line">
                       {inProgress()} · {duration(started, lab.today)}
@@ -488,12 +493,15 @@ export function Collection({ lab, page, st }: { lab: Lab; page: Page; st?: Study
   )
   const baseFiles = lab.data.files.filter((f) => names.has(f.studyId))
   const files = baseFiles.filter((f) => match(f.name + ' ' + names.get(f.studyId)))
+  const matchesStudy = (s: Study) => {
+    if (option === 'developing') return lab.progress.get(s.id)?.phase === 'developing'
+    if (option.startsWith('outcome:'))
+      return s.status === 'closed' && option === 'outcome:' + (s.studyOutcome ?? 'unset')
+    return !option || s.status === option
+  }
   const list = studies.filter(
     (s) =>
-      (!option ||
-        (option === 'developing'
-          ? lab.progress.get(s.id)?.phase === 'developing'
-          : s.status === option)) &&
+      matchesStudy(s) &&
       match(lab.terms('title', s.title) + ' ' + lab.terms('topic', s.topic) + ' ' + s.question),
   )
   const matchesEntry = entryMatches(lab, query)
@@ -553,6 +561,7 @@ export function Collection({ lab, page, st }: { lab: Lab; page: Page; st?: Study
                       {statusName[s]}
                     </option>
                   ))}
+                  <OutcomeFilters />
                 </>
               ) : page === 'journal' ? (
                 kinds.map((k) => (
@@ -662,6 +671,7 @@ export function Details({
       <section className="box brief">
         <div className="inline">
           <StatusTag study={st} lab={lab} />
+          <OutcomeBadge study={st} />
           <small>
             v{st.revision} · {date(st.updatedAt, true)} · {author(st.author)}
           </small>

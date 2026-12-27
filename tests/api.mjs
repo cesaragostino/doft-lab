@@ -27,6 +27,7 @@ function fixtures(t) {
   db.exec(readFileSync(new URL('../migrations/0004_agenda.sql', import.meta.url), 'utf8'))
   db.exec(readFileSync(new URL('../migrations/0005_development.sql', import.meta.url), 'utf8'))
   db.exec(readFileSync(new URL('../migrations/0006_trials.sql', import.meta.url), 'utf8'))
+  db.exec(readFileSync(new URL('../migrations/0007_study_outcome.sql', import.meta.url), 'utf8'))
   const DB = {
     prepare(sql) {
       const stmt = db.prepare(sql)
@@ -84,7 +85,7 @@ function fixtures(t) {
 
 test('production denies unauthenticated access including HTML and files', async (t) => {
   const { request, env, api } = fixtures(t)
-  for (const path of ['/', '/api/state', '/api/labels', '/api/files/some-id']) {
+  for (const path of ['/', '/api/state', '/api/labels', '/api/glossary', '/api/files/some-id']) {
     assert.equal((await worker.fetch(request(path), {})).status, 503)
     const spoofed = request(path, 'GET', undefined, {
       'Cf-Access-Authenticated-User-Email': 'one@example.org',
@@ -172,6 +173,15 @@ test('invalid reviewer configuration or overlapping roles fail closed', async (t
   }
 })
 
+const glossaryTerm = {
+  id: 'counter',
+  group: 'measures',
+  es: ['Contador', 'Cuenta los eventos.'],
+  en: ['Counter', 'Counts events.'],
+  de: ['Zähler', 'Zählt Ereignisse.'],
+  tags: ['count'],
+}
+
 test('reviewers only read and discuss their assigned trials, without editorial privileges', async (t) => {
   const { api, request, env, stored } = fixtures(t)
   env.ACCESS_TEAM_DOMAIN = 'review-test.cloudflareaccess.com'
@@ -196,7 +206,8 @@ test('reviewers only read and discuss their assigned trials, without editorial p
   form.set('file', new File(['Not shared'], 'private.txt'))
   const file = await (await api('/api/files', 'POST', form)).json()
   const label = { field: 'title', original: 'Test', de: 'Versuch' }
-  stored.set('presentation/labels.json', new Blob([JSON.stringify([label])]))
+  const note = { field: 'readingNote', original: 'counter', es: 'Nota privada' }
+  stored.set('presentation/labels.json', new Blob([JSON.stringify([label, note])]))
   env.REVIEWER_TRIALS = JSON.stringify({
     'GUEST@example.org': [trial.id, privateNote.id, 'unknown'],
     'other@example.org': [second.id],
@@ -208,10 +219,32 @@ test('reviewers only read and discuss their assigned trials, without editorial p
   assert.equal(editor.approvals.length, 1)
   assert.equal(editor.history.length, 1)
   assert.equal(editor.files[0].id, file.id)
-  assert.deepEqual(await (await session({}, '/api/labels')).json(), [label])
+  assert.deepEqual(await (await session({}, '/api/labels')).json(), [label, note])
   assert.equal(await (await guest('/')).text(), 'app')
   assert.deepEqual(await (await guest('/api/labels')).json(), [])
   const view = await (await guest()).json()
+  const terms = [
+    glossaryTerm,
+    { ...glossaryTerm, id: 'hidden' },
+    { ...glossaryTerm, id: 'unmarked' },
+    { ...glossaryTerm, id: 'string' },
+  ]
+  stored.set(
+    'presentation/glossary.json',
+    new Blob([
+      JSON.stringify([
+        { ...glossaryTerm, review: true, extra: 'not shared' },
+        { ...terms[1], review: false },
+        terms[2],
+        { ...terms[3], review: 'true' },
+      ]),
+    ]),
+  )
+  assert.deepEqual(await (await session({}, '/api/glossary')).json(), terms)
+  assert.deepEqual(await (await guest('/api/glossary')).json(), [glossaryTerm])
+  assert.deepEqual(await (await guest('/api/labels')).json(), [])
+  assert.deepEqual(await (await guest()).json(), view)
+  assert.deepEqual(await (await session()).json(), editor)
   assert.equal(view.reviewer, true)
   assert.equal(view.collaboration, false)
   assert.equal(view.user, 'guest@example.org')
@@ -226,6 +259,7 @@ test('reviewers only read and discuss their assigned trials, without editorial p
       createdAt: '',
       updatedAt: '',
       status: 'review',
+      studyOutcome: null,
       revision: 0,
       joint: 0,
     },
@@ -249,6 +283,8 @@ test('reviewers only read and discuss their assigned trials, without editorial p
     ['/', 'POST'],
     ['/api/files/' + file.id, 'GET'],
     ['/api/files', 'POST'],
+    ['/api/glossary', 'PUT'],
+    ['/api/labels', 'POST'],
     [studyPath + '/approvals', 'POST'],
     [studyPath, 'PUT'],
     ['/api/studies', 'POST'],
@@ -314,6 +350,57 @@ test('edits are atomic and approvals remain bound to the exact revision', async 
     approvals.map((a) => a.revision),
     [1, 1],
   )
+})
+
+test('the study outcome belongs to a closed revision and never follows a reopened study', async (t) => {
+  const { api, state } = fixtures(t)
+  const closed = { ...study, status: 'closed' }
+  for (const invalid of [
+    { ...closed, studyOutcome: 'negative' },
+    { ...closed, studyOutcome: '' },
+    { ...closed, studyOutcome: false },
+    { ...study, studyOutcome: 'partial' },
+  ])
+    assert.equal((await api('/api/studies', 'POST', invalid)).status, 400)
+  const create = async (body) => (await api('/api/studies', 'POST', body)).json()
+  assert.equal((await create(closed)).studyOutcome, null)
+  const saved = await create({ ...closed, studyOutcome: 'partial' })
+  assert.equal(saved.studyOutcome, 'partial')
+  const path = '/api/studies/' + saved.id
+  const edit = (data) => api(path, 'PUT', { ...closed, ...data })
+  assert.equal((await edit({ revision: 1, status: 'active', studyOutcome: 'failed' })).status, 400)
+  assert.equal((await edit({ revision: 1, studyOutcome: 'supported' })).status, 400)
+  assert.equal((await state()).history.length, 0)
+  const keep = await (await edit({ revision: 1, title: 'New title' })).json()
+  assert.equal(keep.studyOutcome, 'partial')
+  assert.equal((await edit({ revision: 1, studyOutcome: 'achieved' })).status, 409)
+  const reset = await (await edit({ revision: 2, studyOutcome: null })).json()
+  assert.equal(reset.studyOutcome, null)
+  const failed = await (await edit({ revision: 3, studyOutcome: 'failed' })).json()
+  assert.equal(failed.studyOutcome, 'failed')
+  assert.equal((await api(path + '/approvals', 'POST', { revision: 4 })).status, 201)
+  const reopened = await (await edit({ revision: 4, status: 'active' })).json()
+  assert.equal(reopened.studyOutcome, null)
+  const reclosed = await (await edit({ revision: 5 })).json()
+  assert.equal(reclosed.studyOutcome, null)
+  const inconclusive = await (await edit({ revision: 6, studyOutcome: 'inconclusive' })).json()
+  assert.equal(inconclusive.studyOutcome, 'inconclusive')
+  const final = await (await edit({ revision: 7, studyOutcome: 'achieved' })).json()
+  assert.equal(final.studyOutcome, 'achieved')
+  const data = await state()
+  assert.deepEqual(
+    data.studies.find((s) => s.id === saved.id),
+    final,
+  )
+  assert.deepEqual(
+    data.history.sort((a, b) => a.revision - b.revision),
+    [saved, keep, reset, failed, reopened, reclosed, inconclusive],
+  )
+  assert.deepEqual(
+    data.approvals.map((a) => a.revision),
+    [4],
+  )
+  assert.deepEqual(data.entries, [])
 })
 
 test('journal entries are linked, validated, immutable and server-attributed', async (t) => {
@@ -812,34 +899,41 @@ test('forecast assessments are separate from findings and versioned by finding a
   )
 })
 
-test('presentation labels are optional, private, and separate from records and attachments', async (t) => {
-  const { env, api, stored, state } = fixtures(t)
-  const key = 'presentation/labels.json'
-  const url = '/api/labels'
-  const original = await state()
-  assert.deepEqual(await (await api(url)).json(), [])
-  const row = { field: 'title', original: 'Prueba', de: 'Versuch' }
-  stored.set(key, new Blob([JSON.stringify([{ ...row, extra: 'irrelevant' }])]))
-  const res = await api(url)
-  assert.equal(res.headers.get('Cache-Control'), 'private, no-store')
-  assert.deepEqual(await res.json(), [row])
-  assert.equal((await api(url, 'POST', {})).status, 404)
-  assert.deepEqual(await state(), original)
-  delete env.BUCKET
-  env.ATTACHMENTS = { get: (k) => stored.get(k).stream() }
-  assert.deepEqual(await (await api(url)).json(), [row])
-  for (const payload of ['invalid', ' '.repeat(512 * 1024) + JSON.stringify([row])]) {
-    stored.set(key, new Blob([payload]))
-    assert.deepEqual(await (await api(url)).json(), [])
-  }
-  env.ATTACHMENTS = {
-    get: () => {
-      throw new Error('unavailable')
+for (const [section, row] of [
+  ['labels', { field: 'readingNote', original: 'counter', es: 'Cómo leer el contador' }],
+  ['glossary', glossaryTerm],
+]) {
+  test(
+    'presentation ' + section + ' is optional, private, and separate from records and attachments',
+    async (t) => {
+      const { env, api, stored, state } = fixtures(t)
+      const key = 'presentation/' + section + '.json'
+      const url = '/api/' + section
+      const original = await state()
+      assert.deepEqual(await (await api(url)).json(), [])
+      stored.set(key, new Blob([JSON.stringify([{ ...row, extra: 'irrelevant' }])]))
+      const res = await api(url)
+      assert.equal(res.headers.get('Cache-Control'), 'private, no-store')
+      assert.deepEqual(await res.json(), [row])
+      assert.equal((await api(url, 'POST', {})).status, 404)
+      assert.deepEqual(await state(), original)
+      delete env.BUCKET
+      env.ATTACHMENTS = { get: (k) => stored.get(k).stream() }
+      assert.deepEqual(await (await api(url)).json(), [row])
+      for (const payload of ['invalid', ' '.repeat(512 * 1024) + JSON.stringify([row])]) {
+        stored.set(key, new Blob([payload]))
+        assert.deepEqual(await (await api(url)).json(), [])
+      }
+      env.ATTACHMENTS = {
+        get: () => {
+          throw new Error('unavailable')
+        },
+      }
+      assert.deepEqual(await (await api(url)).json(), [])
+      assert.deepEqual(await state(), original)
     },
-  }
-  assert.deepEqual(await (await api(url)).json(), [])
-  assert.deepEqual(await state(), original)
-})
+  )
+}
 
 test('the private priority list is shared, revision guarded and separate from protocol approvals', async (t) => {
   const { api, state, request, env } = fixtures(t)

@@ -1,3 +1,4 @@
+import { OutcomeField } from './StudyOutcome'
 import { resultTemplate } from './resultTemplate'
 import { useState, type FormEvent } from 'react'
 import { Check, Eye, PencilLine, Upload, Save, Paperclip } from 'lucide-react'
@@ -11,6 +12,7 @@ import {
   verdicts,
   type Kind,
   type Study,
+  type StudyOutcome,
   type Status,
   type Verdict,
 } from '../shared'
@@ -49,6 +51,7 @@ export function Editor({
   const [body, setBody] = useState(edit?.question ?? '')
   const [topic, setTopic] = useState(edit?.topic ?? '')
   const [status, setStatus] = useState<Status>(edit?.status ?? 'idea')
+  const [studyOutcome, setStudyOutcome] = useState<StudyOutcome | null>(edit?.studyOutcome ?? null)
   const [joint, setJoint] = useState(edit ? !!edit.joint : lab.data.collaboration)
   const selected = lab.studies.find((s) => s.id === studyId)
   const trial = panel.mode === 'entry' && panel.trial
@@ -103,6 +106,7 @@ export function Editor({
             question: body,
             topic,
             status: newIdea ? 'idea' : status,
+            studyOutcome: !newIdea && status === 'closed' ? studyOutcome : null,
             joint,
             revision: edit?.revision,
           },
@@ -164,6 +168,7 @@ export function Editor({
         trialLimit ||
         trialSource ||
         topic !== (edit?.topic ?? '') ||
+        (status === 'closed' && studyOutcome !== (edit?.studyOutcome ?? null)) ||
         status !== (edit?.status ?? 'idea'))
     )
       setDiscard(true)
@@ -235,6 +240,7 @@ export function Editor({
                     <label>
                       {t('Estado', 'Status', 'Status')}
                       <select
+                        name="status"
                         disabled={newIdea}
                         value={status}
                         onChange={(e) => setStatus(e.target.value as Status)}
@@ -300,6 +306,9 @@ export function Editor({
                   </>
                 )}
               </div>
+              {editor === 'study' && !newIdea && status === 'closed' && (
+                <OutcomeField value={studyOutcome} onChange={setStudyOutcome} />
+              )}
               {structured && (
                 <>
                   <label>

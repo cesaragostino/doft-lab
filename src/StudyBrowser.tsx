@@ -23,6 +23,7 @@ import {
 } from 'lucide-react'
 import type { Study } from '../shared'
 import { clock, type Source } from '../evidence'
+import { OutcomeBadge } from './StudyOutcome'
 import { Studies, type Lab } from './components'
 import {
   trialsName,
@@ -115,7 +116,7 @@ function SourceList({
           const moment = clock(row)
           return (
             <a key={row.id} className="tree-leaf" href={'#/sources/' + studyId + '/' + row.id}>
-              <span>{lab.label('name', row.name)}</span>
+              <span>{lab.sourceName(row)}</span>
               {moment && (
                 <small>
                   t = {formatNumber(moment.actual, t)} {row.unit}
@@ -327,6 +328,7 @@ function TreeRow({ lab, study, browser }: { lab: Lab; study: Study; browser: Bro
         )}
         <span className="tree-name">{name}</span>
         <span className="tree-meta">
+          <OutcomeBadge study={study} />
           {priority?.focus && (
             <span className="tree-flag">
               <Target />

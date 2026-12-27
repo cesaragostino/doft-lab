@@ -1,0 +1,71 @@
+.study-outcome-field {
+  display: grid;
+  gap: 7px;
+}
+.study-outcome-field small {
+  color: #50646e;
+  line-height: 1.55;
+}
+span.study-outcome {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  padding: 4px 9px;
+  border-radius: 6px;
+  white-space: nowrap;
+  color: #54636c;
+  background: #eef2f4;
+}
+.study-outcome svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+.study-outcome[data-outcome='achieved'] {
+  color: #076857;
+  background: #dff5ec;
+}
+.study-outcome[data-outcome='partial'] {
+  color: #80510c;
+  background: #fff1d9;
+}
+.study-outcome[data-outcome='failed'] {
+  color: #913848;
+  background: #fcebed;
+}
+.study-outcome[data-outcome='inconclusive'] {
+  color: #37578a;
+  background: #eaf1ff;
+}
+.closed-study-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.brief > .inline:has(.study-outcome),
+.revisions .inline:has(.study-outcome) {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.studyrow .closed-study-tags .pill {
+  flex: none;
+}
+.studylist {
+  container-type: inline-size;
+}
+@container (max-width: 650px) {
+  .studyrow > a:has(.closed-study-tags) {
+    flex-wrap: wrap;
+  }
+  .studyrow > a:has(.closed-study-tags) .flexible {
+    flex-basis: calc(100% - 65px);
+  }
+  .closed-study-tags {
+    margin-left: 43px;
+  }
+}

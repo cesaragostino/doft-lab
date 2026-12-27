@@ -78,7 +78,7 @@ async function checkBackup(download, data, attachment, expectedText = []) {
     const journalText = await text('bitacora.md')
     assert.ok(journalText.includes('[tabla.csv](' + path + ')'))
     for (const part of expectedText) assert.ok(journalText.includes(part))
-    assert.equal(JSON.parse(await text('manifest.json')).version, 5)
+    assert.equal(JSON.parse(await text('manifest.json')).version, 6)
     assert.ok(JSON.parse(await text('manifest.json')).items.some((item) => item.path === path))
   } finally {
     await reader.close()
@@ -612,7 +612,7 @@ try {
   )
   await button('Cerrar')
   assert.deepEqual(failures, [])
-  console.log('OK · prueba, comentarios y respuestas aisladas, enlace directo, persistencia y ZIP v5')
+  console.log('OK · prueba, comentarios y respuestas aisladas, enlace directo, persistencia y ZIP v6')
 
   await page.goto('http://127.0.0.1:8791/#/home')
   const latestThread = page.locator('.recent-threads a')
@@ -624,6 +624,78 @@ try {
   await page.locator('main input[type=search]').fill(answer)
   await page.locator('.entries .entry').filter({ hasText: testTitle }).waitFor()
   assert.equal(await page.locator('.entries .entry').count(), 1)
+
+  // Use an independent synthetic study so the trial and its discussion remain unchanged.
+  const closedTitle = title + ' · cierre de control'
+  const outcomeField = page.locator('dialog select[name=studyOutcome]')
+  const partialBadge = '.study-outcome[data-outcome=partial]'
+  await page.goto('http://127.0.0.1:8791/#/studies')
+  await page.locator('.heading').getByRole('button', { name: 'Nuevo estudio' }).click()
+  await fill(closedTitle, '¿Se registraron los dos intervalos de control?')
+  assert.equal(await outcomeField.count(), 0)
+  await page.selectOption('dialog select[name=status]', 'closed')
+  assert.equal(await outcomeField.inputValue(), '')
+  await outcomeField.selectOption('partial')
+  await submit()
+  await page.getByRole('heading', { name: closedTitle, exact: true }).waitFor()
+  await page.reload()
+  await page
+    .locator('.brief ' + partialBadge)
+    .filter({ hasText: 'Parcial' })
+    .waitFor()
+  await button('Editar')
+  assert.equal(await page.locator('dialog select[name=status]').inputValue(), 'closed')
+  assert.equal(await outcomeField.inputValue(), 'partial')
+  await button('Cancelar')
+  await click('.crumbs a[href="#/studies"]')
+  const closedRow = page.locator('.studylist .studyrow').filter({ hasText: closedTitle })
+  const outcomeFilter = page.locator('.filters select')
+  await closedRow.locator(partialBadge).waitFor()
+  await outcomeFilter.selectOption('outcome:failed')
+  await closedRow.waitFor({ state: 'detached' })
+  await outcomeFilter.selectOption('outcome:partial')
+  await closedRow.locator(partialBadge).waitFor()
+  await page.goto('http://127.0.0.1:8791/#/home')
+  await page
+    .locator('.tree-closed .tree-row')
+    .filter({ hasText: closedTitle })
+    .locator(partialBadge)
+    .waitFor()
+  console.log('OK · balance parcial de un estudio cerrado, persistencia, filtro y mapa')
+
+  await page.route('**/api/glossary', (r) =>
+    r.fulfill({
+      json: [
+        {
+          id: 'sample',
+          group: 'model',
+          es: ['Patrón', 'Serie de referencia'],
+          en: ['Pattern', 'Reference series'],
+          de: ['Muster', 'Referenzreihe'],
+        },
+        {
+          id: 'interval',
+          group: 'measures',
+          es: ['Intervalo', 'Dos tiempos'],
+          en: ['Interval', 'Two times'],
+          de: ['Intervall', 'Zwei Zeiten'],
+        },
+      ],
+    }),
+  )
+  await page.goto('http://127.0.0.1:8791/#/glossary/sample')
+  await page.locator('#term-sample.gl-selected').waitFor()
+  const termSearch = page.locator('.gl-page input[type=search]')
+  await termSearch.fill('muster')
+  assert.equal(await page.locator('.gl-section dt').innerText(), 'Patrón')
+  await termSearch.fill('patron')
+  await page.locator('#term-sample').waitFor()
+  await termSearch.fill('')
+  await page.locator('#term-interval a').click()
+  await page.locator('#term-interval.gl-selected').waitFor()
+  await page.unroute('**/api/glossary')
+  await page.goto('http://127.0.0.1:8791/#/home')
+  console.log('OK · glosario, búsqueda en varios idiomas y enlace a un término')
 
   // Present the same restricted snapshot shape as the review endpoint. No editor UI.
   await page.route('**/api/state', (r) =>

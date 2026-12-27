@@ -1,4 +1,3 @@
-import type { RecordLabels } from '../record-labels'
 import type { ReactNode } from 'react'
 import { CutDownload } from './SourceDownloads'
 import { ChevronLeft, ChevronRight, Eye } from 'lucide-react'
@@ -17,7 +16,7 @@ export function timeKey(nominal: string, unit: string) {
 }
 
 type Props = {
-  translate: RecordLabels['label']
+  sourceName: (s: Source) => string
   sources: Source[]
   inspect: (source: Source) => void
   selected?: string
@@ -25,7 +24,7 @@ type Props = {
   children: (s: Source) => ReactNode
 }
 
-export function TimeComparison({ sources, selected, select, children, translate, inspect }: Props) {
+export function TimeComparison({ sources, selected, select, children, sourceName, inspect }: Props) {
   if (sources.filter((s) => s.nominal).length < 12) return <>{sources.map(children)}</>
 
   const l = evidenceLabels(t)
@@ -147,7 +146,7 @@ export function TimeComparison({ sources, selected, select, children, translate,
                         onClick={() => inspect(s)}
                       >
                         <span>
-                          {translate('name', s.name)} · {s.sourceVersion}
+                          {sourceName(s)} · {s.sourceVersion}
                         </span>
                         <Eye size={15} aria-hidden="true" />
                       </button>

@@ -19,6 +19,7 @@ function snapshot() {
     revision: 1,
     joint: 1,
     status: 'active',
+    studyOutcome: null,
   }
   const approval = { studyId, revision: 1, author, createdAt }
   return {
@@ -131,12 +132,14 @@ test('acepta la demo migrada con fechas sin milisegundos y entradas sin versión
       'migrations/0004_agenda.sql',
       'migrations/0005_development.sql',
       'migrations/0006_trials.sql',
+      'migrations/0007_study_outcome.sql',
     ]) {
       db.exec(readFileSync(new URL('../' + file, import.meta.url), 'utf8'))
     }
     const data = Object.fromEntries(
       Object.keys(snapshot()).map((key) => [key, db.prepare('SELECT * FROM ' + key).all()]),
     )
+    assert.ok(data.studies.every((s) => s.studyOutcome === null))
     assert.equal(data.entries[0].revision, null)
     assert.equal(data.entries[0].trialOutcome, null)
     assert.deepEqual(data.discussions, [])
@@ -144,6 +147,16 @@ test('acepta la demo migrada con fechas sin milisegundos y entradas sin versión
   } finally {
     db.close()
   }
+})
+
+test('exige un cierre para marcar un balance actual o anterior', () => {
+  const data = snapshot()
+  data.studies[0].studyOutcome = 'partial'
+  assert.throws(() => validateRecords(data), /cerrada/)
+  data.studies[0].status = 'closed'
+  validateRecords(data)
+  data.history[0].studyOutcome = 'failed'
+  assert.throws(() => validateRecords(data), /cerrada/)
 })
 
 test('acepta el historial aprobado sin modificar datos y permite nombres de archivo repetidos', () => {
@@ -175,6 +188,8 @@ test('valida tipos, longitudes, fechas de calendario y metadatos de archivos', (
     ['studies', 'createdAt', ['2025-02-29T12:00:00Z', '2024-01-01', '2024-01-01T24:00:00Z', null]],
     ['studies', 'joint', [true, '1', 2]],
     ['studies', 'status', ['invalid']],
+    ['studies', 'studyOutcome', ['unknown', 'negative', '']],
+    ['history', 'studyOutcome', [true, 'positive']],
     ['studies', 'revision', [0, -1, '1', 1.5, Number.MAX_SAFE_INTEGER + 1]],
     ['history', 'title', ['', ' ', 'x'.repeat(161), 'a\0b', '\ud800']],
     ['studies', 'question', ['x'.repeat(12001)]],
@@ -434,10 +449,12 @@ test('las columnas de restauración reproducen las once listas en SQLite con cla
       '0004_agenda.sql',
       '0005_development.sql',
       '0006_trials.sql',
+      '0007_study_outcome.sql',
     ]) {
       db.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'))
     }
     const records = withDiscussion()
+    Object.assign(records.studies[0], { status: 'closed', studyOutcome: 'inconclusive' })
     records.discussions = orderDiscussions(records.discussions)
     records.studies.push({ ...records.history[0], id: 'next' })
     records.development.push({ ...records.development[0], studyId: 'next', startedOn: null })
@@ -460,6 +477,12 @@ test('las columnas de restauración reproducen las once listas en SQLite con cla
     }
     assert.deepEqual(restored, records)
     validateRecords(restored)
+    assert.throws(
+      () => db.exec("UPDATE studies SET studyOutcome='unsupported' WHERE status='closed'"),
+      /CHECK/,
+    )
+    assert.throws(() => db.exec("UPDATE studies SET status='active' WHERE status='closed'"), /CHECK/)
+    assert.throws(() => db.exec("UPDATE history SET studyOutcome='achieved'"), /CHECK/)
   } finally {
     db.close()
   }

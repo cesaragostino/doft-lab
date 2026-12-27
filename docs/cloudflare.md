@@ -10,7 +10,7 @@ El plan gratuito de [Workers](https://developers.cloudflare.com/workers/platform
 
 1. Creá una base D1 y un espacio de nombres de Workers KV exclusivos del laboratorio. La configuración de ejemplo utiliza KV para los adjuntos. El emulador local conserva su almacenamiento anterior. Si ya usás R2, mantené el enlace `BUCKET` en lugar de `ATTACHMENTS` hasta migrar y verificar todos los archivos.
 2. Copiá `wrangler.example.jsonc` a `wrangler.jsonc` en el entorno privado de despliegue. Completá el nombre e identificador de la base y el identificador del espacio KV. Conservá los enlaces `DB`, `ATTACHMENTS` y `ASSETS`, con `run_worker_first` activado y `preview_urls` desactivado. Dejá la configuración efectiva fuera de Git.
-3. Si actualizás un laboratorio existente, guardá primero una copia completa. Antes de activar el Worker, aplicá en la base remota las [migraciones de D1](https://developers.cloudflare.com/d1/reference/migrations/) pendientes, en orden desde `migrations/0001_lab.sql` hasta [`0006_trials.sql`](../migrations/0006_trials.sql) inclusive. Verificá las tablas de estudios, historial, entradas, archivos, aprobaciones, fuentes, vínculos, evaluaciones, prioridades, desarrollo y discusiones. La última migración amplía `entries` con campos opcionales y crea `discussions` vacía.
+3. Si actualizás un laboratorio existente, guardá primero una copia completa. Antes de activar el Worker, aplicá en la base remota las [migraciones de D1](https://developers.cloudflare.com/d1/reference/migrations/) pendientes, en orden desde `migrations/0001_lab.sql` hasta [`0007_study_outcome.sql`](../migrations/0007_study_outcome.sql) inclusive. Verificá las tablas de estudios, historial, entradas, archivos, aprobaciones, fuentes, vínculos, evaluaciones, prioridades, desarrollo y discusiones. La última migración añade la columna opcional `studyOutcome` en `studies` y `history`. Las versiones anteriores quedan sin evaluar.
 
 ## Primera publicación manual
 
@@ -36,13 +36,31 @@ El secreto opcional `REVIEWER_TRIALS` asigna a cada revisor una lista explícita
 
 Guardá la configuración fuera del repositorio y permití ese correo exacto en Cloudflare Access. Reservá `ALLOWED_EMAILS` para quienes pueden editar todo el espacio. Una dirección en ambos roles o una configuración inválida bloquea el acceso hasta corregirla.
 
-Antes de dar acceso, revisá el texto completo, las referencias y el hilo. La vista comparte el título del estudio, las pruebas elegidas y sus mensajes anteriores y futuros, incluidas las identidades de los autores. Los revisores pueden responder y comentar. Quedan fuera los adjuntos, los catálogos, los demás registros, los permisos de edición, las aprobaciones y la exportación. Al registrar un nuevo experimento hay que elegir expresamente si se comparte.
+Antes de dar acceso, revisá el texto completo, las referencias y el hilo. La vista comparte el título del estudio, las pruebas elegidas y sus mensajes anteriores y futuros, incluidas las identidades de los autores. Los revisores pueden responder y comentar. También se ven los términos generales habilitados para revisión. Quedan fuera los adjuntos, el catálogo de fuentes, las etiquetas privadas, los demás registros, los permisos de edición, las aprobaciones y la exportación. Al registrar un nuevo experimento hay que elegir expresamente si se comparte.
+
+## Catálogos de lectura
+
+Guardá los catálogos opcionales en el almacenamiento privado de adjuntos. Respaldalos por separado del ZIP y mantenelos fuera de Git y de los archivos públicos. Ambos se consultan con los permisos de la sesión y admiten hasta 512 KiB por catálogo.
+
+- `presentation/glossary.json` acepta hasta 300 términos. Cada término incluye un identificador estable, un grupo y el nombre y la definición en cada idioma. Usá los grupos `model`, `methods`, `measures`, `reading` o `history` (fechas). Los enlaces internos tienen el formato `#/glossary/interval`. Solo marcá `review` como verdadero si **todos** los revisores pueden leer las tres versiones y las palabras clave. Un valor ausente deja el término para los editores.
+- `presentation/labels.json` permite aclarar un nombre de fuente o un método mediante `sourceName` o `sourceMethod`. La clave `original` es el resultado de `JSON.stringify([id, textoOriginal])`. Para una aclaración de lectura en una entrada inmutable, usá `readingNote` y su identificador. Los archivos descargados conservan los datos originales.
+
+Ejemplo ficticio de glosario para editores
+
+```json
+[{
+  "id": "interval", "group": "measures", "tags": ["duración"],
+  "es": ["Intervalo", "Tiempo entre dos instantes."],
+  "en": ["Interval", "Time between two instants."],
+  "de": ["Intervall", "Zeit zwischen zwei Zeitpunkten."]
+}]
+```
 
 ## Verificación con datos ficticios
 
 - Entrá con una cuenta permitida. Creá un estudio, una nota y un adjunto pequeño. Recargá y comprobá la persistencia. El límite de la aplicación es **20 MiB por archivo**.
 - Desde una ventana privada sin sesión, probá la portada, `/api/state` y el enlace directo del adjunto. Repetí con una dirección ajena a la lista y en las direcciones alternativas habilitadas. Ninguna debe revelar contenido. Si algo queda abierto, desactivá la ruta y corregí la configuración antes de continuar.
-- Con una cuenta de revisión, comprobá que solo se muestran las pruebas elegidas y admite comentarios y respuestas. Para retirar acceso, actualizá Access y la lista correspondiente del Worker, revocá las sesiones y repetí la prueba. Antes de usar material real, elegí **Exportar → Descargar ZIP** y [probá la recuperación en un espacio local separado](../README.md#cómo-recuperar-una-copia-en-este-equipo). Verificá la versión y el adjunto que creaste. Si registraste una fecha de inicio en una idea de prueba, comprobá que también se haya recuperado en la copia local del ZIP v5. Verificá que la respuesta a un comentario siga enlazada con su original. La exportación lee el estado y hace una solicitud por adjunto. La restauración se ejecuta en tu equipo y no modifica D1 ni KV en la nube.
+- Con una cuenta de revisión, comprobá que solo se muestran las pruebas elegidas y admite comentarios y respuestas. Para retirar acceso, actualizá Access y la lista correspondiente del Worker, revocá las sesiones y repetí la prueba. Antes de usar material real, elegí **Exportar → Descargar ZIP** y [probá la recuperación en un espacio local separado](../README.md#cómo-recuperar-una-copia-en-este-equipo). Verificá la versión y el adjunto que creaste. Si registraste una fecha de inicio en una idea de prueba, comprobá que también se haya recuperado en la copia local del ZIP v6. Verificá que la respuesta a un comentario siga enlazada con su original. La exportación lee el estado y hace una solicitud por adjunto. La restauración se ejecuta en tu equipo y no modifica D1 ni KV en la nube.
 
 ## Automatización y dominio opcionales
 

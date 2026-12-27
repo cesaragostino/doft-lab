@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, FlaskConical, Lock, MessagesSquare, Link2 } from 'lucide-react'
+import { BookOpenText, ChevronDown, FlaskConical, Lock, MessagesSquare, Link2 } from 'lucide-react'
 import type { Entry, Study } from '../shared'
 import { LanguagePicker, TrialContent, type Lab } from './components'
 import { author, relative, date, kindName, localizedMarkdown, t, trialLabel } from './data'
@@ -183,6 +183,10 @@ export function ReviewDesk({ lab, item }: { lab: Lab; item?: string }) {
         <strong>
           DOFT <span>Lab</span>
         </strong>
+        <a className="link" target="_blank" rel="noopener noreferrer" href="#/glossary">
+          <BookOpenText size={16} />
+          {t('Glosario', 'Glossary', 'Glossar')}
+        </a>
         <LanguagePicker />
       </header>
       <main>

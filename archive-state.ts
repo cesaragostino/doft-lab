@@ -2,6 +2,7 @@ import {
   discussionLimit,
   kinds,
   statuses,
+  studyOutcomes,
   trialLimits,
   trialOutcomes,
   validTrial,
@@ -19,14 +20,18 @@ import {
   type Evidence,
 } from './evidence.ts'
 
-type LegacyRecords = Pick<State, 'studies' | 'history' | 'files' | 'approvals'> & {
+type LegacyStudy = Omit<Study, 'studyOutcome'>
+type LegacyRecords = Pick<State, 'files' | 'approvals'> & {
+  studies: LegacyStudy[]
+  history: LegacyStudy[]
   entries: Omit<Entry, keyof TrialFields>[]
 }
 type EvidenceRecords = LegacyRecords & Evidence
 type AgendaRecords = EvidenceRecords & Pick<State, 'agenda'>
 type DevelopmentRecords = AgendaRecords & Pick<State, 'development'>
-export type RecordsSnapshot = Omit<DevelopmentRecords, 'entries'> &
-  Pick<State, 'entries' | 'discussions'>
+type TrialRecords = Omit<DevelopmentRecords, 'entries'> & Pick<State, 'entries' | 'discussions'>
+export type RecordsSnapshot = Omit<TrialRecords, 'studies' | 'history'> &
+  Pick<State, 'studies' | 'history'>
 
 type Check = (v: unknown) => boolean
 type Rules<T> = { [K in keyof T]: Check }
@@ -76,7 +81,7 @@ const study = {
   topic: text(80, true),
   status: oneOf(statuses),
   joint: (v) => v === 0 || v === 1,
-} satisfies Rules<Study>
+} satisfies Rules<LegacyStudy>
 const legacyTables = {
   studies: study,
   history: study,
@@ -144,7 +149,7 @@ const nullable =
   (check: Check): Check =>
   (v) =>
     v === null || check(v)
-const tables = {
+const v5Tables = {
   ...v4Tables,
   entries: {
     ...legacyTables.entries,
@@ -154,6 +159,13 @@ const tables = {
     trialSource: nullable(text(trialLimits.trialSource)),
   },
   discussions: { ...stamp, id, entryId: id, parentId: nullable(id), body: text(discussionLimit) },
+} satisfies TableRules<TrialRecords>
+
+const assessedStudy = { ...study, studyOutcome: nullable(oneOf(studyOutcomes)) }
+const tables = {
+  ...v5Tables,
+  studies: assessedStudy,
+  history: assessedStudy,
 } satisfies TableRules<RecordsSnapshot>
 
 // Restore uses only these trusted identifiers, in foreign-key dependency order.
@@ -171,7 +183,7 @@ function exact(value: unknown, schema: object): value is Record<string, unknown>
   )
 }
 
-export function decodeRecords(value: unknown, version: 1 | 2 | 3 | 4 | 5): RecordsSnapshot {
+export function decodeRecords(value: unknown, version: 1 | 2 | 3 | 4 | 5 | 6): RecordsSnapshot {
   if (version === 1) {
     if (!exact(value, legacyTables)) throw new Error('La copia v1 debe contener cinco listas.')
     value = { ...value, sources: [], sourceLinks: [], assessments: [] }
@@ -193,13 +205,28 @@ export function decodeRecords(value: unknown, version: 1 | 2 | 3 | 4 | 5): Recor
       return { ...row, trialOutcome: null, trialSummary: null, trialLimit: null, trialSource: null }
     })
     value = { ...value, entries, discussions: [] }
-  } else if (version !== 5) throw new Error('Versión de copia desconocida.')
+  }
+  if ([1, 2, 3, 4, 5].includes(version)) {
+    if (!exact(value, v5Tables)) throw new Error('La copia v5 debe contener once listas.')
+    const migrate = (table: 'studies' | 'history', rows: unknown) => {
+      if (!Array.isArray(rows)) throw new Error(`Se esperaba una lista en ${table}.`)
+      return rows.map((row, i) => {
+        if (!exact(row, study)) throw new Error(`Campos incorrectos en ${table}, fila ${i + 1}.`)
+        return { ...row, studyOutcome: null }
+      })
+    }
+    value = {
+      ...value,
+      studies: migrate('studies', value.studies),
+      history: migrate('history', value.history),
+    }
+  } else if (version !== 6) throw new Error('Versión de copia desconocida.')
   validateRecords(value)
   return value
 }
 
 function validateShape(value: unknown): asserts value is RecordsSnapshot {
-  if (!exact(value, tables)) throw new Error('La copia v5 debe contener once listas.')
+  if (!exact(value, tables)) throw new Error('La copia v6 debe contener once listas.')
   for (const [table, rules] of Object.entries(tables)) {
     const rows = value[table]
     if (!Array.isArray(rows)) throw new Error(`Se esperaba una lista en ${table}.`)
@@ -243,6 +270,10 @@ export function orderDiscussions(posts: DiscussionPost[]) {
 
 export function validateRecords(value: unknown): asserts value is RecordsSnapshot {
   validateShape(value)
+  for (const group of [value.studies, value.history]) {
+    if (group.some((s) => s.studyOutcome !== null && s.status !== 'closed'))
+      throw new Error('Solo se admite un balance en una versión cerrada del estudio.')
+  }
   const studies = new Map(value.studies.map((s) => [s.id, s]))
   if (studies.size !== value.studies.length) throw new Error('Hay estudios duplicados.')
   const history = new Map<string, Set<number>>()

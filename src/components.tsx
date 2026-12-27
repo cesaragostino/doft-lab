@@ -52,6 +52,7 @@ import {
   duration,
   inProgress,
 } from './data'
+import { OutcomeBadge } from './StudyOutcome'
 import { Discussion } from './Discussion'
 import { PublicLinks } from './PublicLinks'
 import type { RecordLabels } from '../record-labels'
@@ -275,7 +276,14 @@ export function Studies({ list, lab, short = false }: { list: Study[]; lab: Lab;
               <b>{lab.label('title', study.title)}</b>
               <small>{lab.label('topic', study.topic) || t('Sin tema', 'No topic', 'Ohne Thema')}</small>
             </div>
-            <StatusTag study={study} lab={lab} />
+            {study.status === 'closed' ? (
+              <span className="closed-study-tags">
+                <StatusTag study={study} lab={lab} />
+                <OutcomeBadge study={study} />
+              </span>
+            ) : (
+              <StatusTag study={study} lab={lab} />
+            )}
             <small className="studydate">{relative(lab.latest.get(study.id) ?? study.updatedAt)}</small>
             {short && <ChevronRight size={16} />}
           </a>
@@ -579,6 +587,14 @@ export function EntryArticle({ lab, entry: e, close }: { lab: Lab; entry: Entry;
         {author(e.author)} · {date(e.createdAt, true)}
         {e.revision && t(' · Estudio v', ' · Study v', ' · Studie v') + e.revision}
       </small>
+      {lab.mapText('readingNote', e.id) && (
+        <p className="gl-reading-note">
+          {lab.mapText('readingNote', e.id)}{' '}
+          <a href="#/glossary/networks" onClick={close}>
+            {t('Glosario', 'Glossary', 'Glossar')}
+          </a>
+        </p>
+      )}
       {e.kind === 'experiment' ? (
         <TrialContent lab={lab} entry={e} key={e.id} />
       ) : (
@@ -635,6 +651,7 @@ export function ViewPanel({ lab, panel, close }: { lab: Lab; panel: Panel; close
                 <h3>{lab.label('title', s.title)}</h3>
                 <div className="inline">
                   <StatusTag study={s} />
+                  <OutcomeBadge study={s} />
                   {lab.label('topic', s.topic)}
                 </div>
                 <Markdown value={s.question} />

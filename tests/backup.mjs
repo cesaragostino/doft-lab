@@ -26,6 +26,7 @@ function sample() {
     revision: 1,
     joint: 0,
     status: 'active',
+    studyOutcome: null,
   }
   const approval = { ...stamp, studyId, revision: 1 }
   return {
@@ -142,6 +143,9 @@ test('exporta y lee una copia vacía sin solicitar adjuntos', async () => {
 
 test('conserva Unicode, historial, conversaciones y archivos homónimos con sus sumas SHA-256', async () => {
   const records = sample()
+  Object.assign(records.studies[0], { status: 'closed', studyOutcome: 'partial' })
+  records.history.push({ ...records.studies[0] })
+  Object.assign(records.studies[0], { revision: 3, studyOutcome: 'achieved' })
   const { author, createdAt } = records.entries[0]
   records.entries.push({
     ...records.entries[0],
@@ -175,7 +179,7 @@ test('conserva Unicode, historial, conversaciones y archivos homónimos con sus 
   assert.equal(await parts.get('bitacora.md').text(), markdown)
   assert.deepEqual(JSON.parse(await parts.get('records.json').text()), records)
   const manifest = JSON.parse(await parts.get('manifest.json').text())
-  assert.equal(manifest.version, 5)
+  assert.equal(manifest.version, 6)
   assert.deepEqual(manifest.items.map((item) => item.path).sort(), [
     'attachments/a.csv',
     'attachments/b.csv',
@@ -208,9 +212,12 @@ test('conserva Unicode, historial, conversaciones y archivos homónimos con sus 
   for (const [id, data] of contents) assert.equal(restored.get(id), await data.text())
 })
 
-test('lee v1 a v4 sin inferir fechas ni resultados de pruebas y exige el esquema de cada versión', async () => {
+test('lee v1 a v5 sin inferir fechas, resultados ni balances y exige el esquema de cada versión', async () => {
   const records = sample()
-  const { discussions, ...v4 } = structuredClone(records)
+  records.studies[0].status = 'closed'
+  const v5 = structuredClone(records)
+  for (const s of [...v5.studies, ...v5.history]) delete s.studyOutcome
+  const { discussions, ...v4 } = structuredClone(v5)
   for (const entry of v4.entries) {
     for (const field of ['trialOutcome', 'trialSummary', 'trialLimit', 'trialSource'])
       delete entry[field]
@@ -244,6 +251,8 @@ test('lee v1 a v4 sin inferir fechas ni resultados de pruebas y exige el esquema
   assert.deepEqual(restoredFiles, ['a', 'b'])
   assert.deepEqual(restored, {
     ...legacy,
+    studies: records.studies,
+    history: records.history,
     entries: records.entries,
     discussions,
     sources: [],
@@ -255,6 +264,7 @@ test('lee v1 a v4 sin inferir fechas ni resultados de pruebas y exige el esquema
   assert.deepEqual(await readBackup(await fixture(2, v2)), { ...records, agenda: [], development: [] })
   assert.deepEqual(await readBackup(await fixture(3, v3)), { ...records, development: [] })
   assert.deepEqual(await readBackup(await fixture(4, v4)), records)
+  assert.deepEqual(await readBackup(await fixture(5, v5)), records)
   assert.deepEqual(
     await readBackup(await writeBackup(restored, markdown, load, signal, () => {})),
     restored,
@@ -286,9 +296,13 @@ test('lee v1 a v4 sin inferir fechas ni resultados de pruebas y exige el esquema
     [4, { ...v4, entries: records.entries }],
     [4, records],
     [5, v4],
-    [5, { ...records, entries: v4.entries }],
-    [5, { ...records, discussions: null }],
-    [6, records],
+    [5, { ...v5, entries: v4.entries }],
+    [5, { ...v5, discussions: null }],
+    [5, { ...v5, studies: records.studies }],
+    [5, { ...v5, history: records.history }],
+    [5, records],
+    [6, v5],
+    [7, records],
   ]) {
     const delivered = []
     await assert.rejects(

@@ -1,7 +1,16 @@
 import { elapsedDays } from './studyTree'
 import { ideaHistory } from './priorityOrder'
 import { evidenceExport } from './evidenceLabels'
-import type { Attachment, State, Kind, Verdict, Status, TrialOutcome, Entry } from '../shared'
+import type {
+  StudyOutcome,
+  Attachment,
+  State,
+  Kind,
+  Verdict,
+  Status,
+  TrialOutcome,
+  Entry,
+} from '../shared'
 
 export const demo = import.meta.env.MODE === 'demo'
 
@@ -49,6 +58,15 @@ export function changeLanguage(value: Language) {
   localStorage.setItem('lab.lang', value)
   languageListeners.forEach((listener) => listener())
 }
+export const studyOutcomeName = (key: StudyOutcome | null) =>
+  key
+    ? {
+        achieved: t('Objetivo logrado', 'Objective met', 'Ziel erreicht'),
+        partial: t('Parcial', 'Partial', 'Teilweise'),
+        failed: t('Fallido', 'Failed', 'Fehlgeschlagen'),
+        inconclusive: t('Inconcluso', 'Inconclusive', 'Nicht eindeutig'),
+      }[key]
+    : t('Sin evaluar', 'Not assessed', 'Nicht bewertet')
 export const statusName: Record<Status, string> = {
   get idea() {
     return t('Idea', 'Idea', 'Idee')
@@ -423,6 +441,13 @@ export function markdownExport(s: State, path?: (file: Attachment) => string) {
           st.topic + ' · ' + statusName[st.status] + ' · v' + st.revision,
           ...(starts.get(st.id) && st.status === 'idea' && !ideas.work.has(st.id)
             ? [t('En desarrollo desde', 'In progress since', 'In Arbeit seit') + ' ' + starts.get(st.id)]
+            : []),
+          ...(st.status === 'closed'
+            ? [
+                t('Balance del estudio', 'Study outcome', 'Studienbilanz') +
+                  ' · ' +
+                  studyOutcomeName(st.studyOutcome),
+              ]
             : []),
           offline(st.question),
           ...entries.map(renderEntry),
