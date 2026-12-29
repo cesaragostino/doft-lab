@@ -246,7 +246,7 @@
   min-width: 0;
   flex-wrap: wrap;
 }
-.tree-leaf span {
+.tree-leaf > span {
   flex: 1;
   min-width: 0;
 }

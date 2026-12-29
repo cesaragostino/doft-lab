@@ -207,7 +207,8 @@ test('reviewers only read and discuss their assigned trials, without editorial p
   const file = await (await api('/api/files', 'POST', form)).json()
   const label = { field: 'title', original: 'Test', de: 'Versuch' }
   const note = { field: 'readingNote', original: 'counter', es: 'Nota privada' }
-  stored.set('presentation/labels.json', new Blob([JSON.stringify([label, note])]))
+  const station = { field: 'stations', original: JSON.stringify(['entry', trial.id]), codes: ['E8'] }
+  stored.set('presentation/labels.json', new Blob([JSON.stringify([label, note, station])]))
   env.REVIEWER_TRIALS = JSON.stringify({
     'GUEST@example.org': [trial.id, privateNote.id, 'unknown'],
     'other@example.org': [second.id],
@@ -219,7 +220,7 @@ test('reviewers only read and discuss their assigned trials, without editorial p
   assert.equal(editor.approvals.length, 1)
   assert.equal(editor.history.length, 1)
   assert.equal(editor.files[0].id, file.id)
-  assert.deepEqual(await (await session({}, '/api/labels')).json(), [label, note])
+  assert.deepEqual(await (await session({}, '/api/labels')).json(), [label, note, station])
   assert.equal(await (await guest('/')).text(), 'app')
   assert.deepEqual(await (await guest('/api/labels')).json(), [])
   const view = await (await guest()).json()

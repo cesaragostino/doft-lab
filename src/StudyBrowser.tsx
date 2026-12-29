@@ -1,3 +1,5 @@
+import { Stations, stationBranches, stationName } from './Stations'
+import type { Station } from '../stations'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowRight,
@@ -60,7 +62,14 @@ function groupName(phase: Branch) {
 }
 type Folder = 'trials' | 'entries' | 'sources' | 'files'
 function initial() {
-  return { recent: false, collapsed: [] as Branch[], opened: '', folder: '' as Folder | '', cut: '' }
+  return {
+    station: '' as Station | '',
+    recent: false,
+    collapsed: [] as Branch[],
+    opened: '',
+    folder: '' as Folder | '',
+    cut: '',
+  }
 }
 // Kept in memory by the shell so browser Back returns to the same item.
 export function useBrowserState() {
@@ -199,6 +208,7 @@ function Contents({
   const hasContent = !!(notes.length || sources.length || files.length)
   return (
     <div className="tree-info">
+      <Stations lab={lab} record={study} full />
       <p>{question}</p>
       {reason && reason !== question && <p className="tree-support">{reason}</p>}
       <div className="tree-context">
@@ -229,7 +239,10 @@ function Contents({
           </a>
           {trials.map((e) => (
             <a className="tree-leaf" key={e.id} href={'#/study/' + id + '/trials/' + e.id}>
-              <span>{lab.label('title', e.title)}</span>
+              <span>
+                <Stations lab={lab} record={e} />
+                {lab.label('title', e.title)}
+              </span>
               <small>{e.trialOutcome ? trialLabel(e.trialOutcome) : kindName.experiment}</small>
               <ArrowUpRight />
             </a>
@@ -243,7 +256,10 @@ function Contents({
         notes.length,
         notes.map((e) => (
           <a className="tree-leaf" href={'#/journal/' + e.id} key={e.id}>
-            <span>{lab.label('title', e.title)}</span>
+            <span>
+              <Stations lab={lab} record={e} />
+              {lab.label('title', e.title)}
+            </span>
             <small>{kindName[e.kind]}</small>
             <ArrowUpRight />
           </a>
@@ -326,8 +342,16 @@ function TreeRow({ lab, study, browser }: { lab: Lab; study: Study; browser: Bro
         ) : (
           <FileText className="tree-file-icon" />
         )}
-        <span className="tree-name">{name}</span>
+        <span className="tree-name">
+          <Stations lab={lab} record={study} />
+          {name}
+        </span>
         <span className="tree-meta">
+          {view.station && !lab.stations(study).includes(view.station) && (
+            <span>
+              {view.station} · {t('en el contenido', 'in the contents', 'im Inhalt')}
+            </span>
+          )}
           <OutcomeBadge study={study} />
           {priority?.focus && (
             <span className="tree-flag">
@@ -359,7 +383,10 @@ function TreeRow({ lab, study, browser }: { lab: Lab; study: Study; browser: Bro
 }
 export function StudyBrowser({ lab, browser }: { lab: Lab; browser: BrowserState }) {
   const [view, setView] = browser
-  const groups = treeGroups(lab.studies, lab.progress)
+  const { branches, choices } = stationBranches(lab)
+  const selected = view.station && branches.get(view.station)
+  const studies = selected ? lab.studies.filter((s) => selected.has(s.id)) : lab.studies
+  const groups = treeGroups(studies, lab.progress)
   const root = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const item =
@@ -375,7 +402,8 @@ export function StudyBrowser({ lab, browser }: { lab: Lab; browser: BrowserState
     >
       <div className="tree-head">
         <h2>
-          {t('Estudios', 'Studies', 'Studien')} <span>{lab.studies.length}</span>
+          {t('Estudios', 'Studies', 'Studien')}{' '}
+          <span>{selected ? studies.length + ' / ' + lab.studies.length : studies.length}</span>
         </h2>
         <time dateTime={lab.today}>{dayLabel(lab.today)}</time>
         <div
@@ -393,8 +421,46 @@ export function StudyBrowser({ lab, browser }: { lab: Lab; browser: BrowserState
           </button>
         </div>
       </div>
+      {!!choices.length && (
+        <div className="station-filter">
+          <label htmlFor="tree-station">{t('Estación', 'Station', 'Station')}</label>
+          <select
+            id="tree-station"
+            value={selected ? view.station : ''}
+            onChange={(e) =>
+              setView({
+                ...view,
+                station: e.target.value as Station | '',
+                opened: '',
+                folder: '',
+                cut: '',
+              })
+            }
+          >
+            <option value="">{t('Todas las estaciones', 'All stations', 'Alle Stationen')}</option>
+            {choices.map((code) => (
+              <option key={code} value={code}>
+                {stationName(code)}
+              </option>
+            ))}
+          </select>
+          <small>
+            {selected
+              ? t(
+                  'Incluye estudios con pruebas o informes de esta estación.',
+                  'Includes studies with tests or reports for this station.',
+                  'Enthält Studien mit Tests oder Berichten zu dieser Station.',
+                )
+              : t(
+                  'Los códigos indican qué pregunta se investiga.',
+                  'Codes identify the research question.',
+                  'Die Kürzel zeigen die Forschungsfrage.',
+                )}
+          </small>
+        </div>
+      )}
       {view.recent ? (
-        <Studies list={lab.studies.slice(0, 5)} lab={lab} short />
+        <Studies list={studies.slice(0, 5)} lab={lab} short />
       ) : (
         groups.map(({ phase, studies }) => {
           const Icon = icons[phase],

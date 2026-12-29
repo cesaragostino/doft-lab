@@ -470,6 +470,16 @@ try {
           en: 'Light measurement test',
         },
         { field: 'title', original: ideaTitle, de: 'Lichtmessung' },
+        { field: 'stations', original: JSON.stringify(['entry', experiment.id]), codes: ['E10'] },
+        {
+          field: 'stations',
+          original: JSON.stringify([
+            'study',
+            ideaId,
+            after.studies.find((s) => s.id === ideaId).revision + 1,
+          ]),
+          codes: ['E1'],
+        },
       ],
     }),
   )
@@ -513,8 +523,10 @@ try {
   assert.equal(await pendingCount(), prior + 1)
   await page.goto('http://127.0.0.1:8791/#/journal/' + experiment.id)
   await page.getByRole('link', { name: 'Ensayo de prueba' }).waitFor()
+  await page.locator('.standalone-entry .station-code').filter({ hasText: 'E10' }).waitFor()
   await button('Deutsch')
   await page.locator('.standalone-entry .prose').getByText('Testversuch').waitFor()
+  assert.match(await page.locator('.standalone-entry .station-code').innerText(), /E10 · Energiebilanz/)
   const head = page.locator('.standalone-entry .posttitle')
   assert.equal(await head.textContent(), 'Versuch zur Lichtmessung')
   await page.locator('.standalone-entry a').filter({ hasText: 'Lichtmessung' }).first().waitFor()

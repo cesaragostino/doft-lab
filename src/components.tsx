@@ -1,3 +1,5 @@
+import { Stations } from './Stations'
+import { stationQuery } from '../stations'
 import { useEffect, useLayoutEffect, useRef, lazy, Suspense, useState, type ReactNode } from 'react'
 import {
   X,
@@ -273,7 +275,10 @@ export function Studies({ list, lab, short = false }: { list: Study[]; lab: Lab;
           <a href={'#/study/' + study.id}>
             <StudyIcon study={study} />
             <div className="flexible">
-              <b>{lab.label('title', study.title)}</b>
+              <b>
+                <Stations lab={lab} record={study} />
+                {lab.label('title', study.title)}
+              </b>
               <small>{lab.label('topic', study.topic) || t('Sin tema', 'No topic', 'Ohne Thema')}</small>
             </div>
             {study.status === 'closed' ? (
@@ -325,7 +330,10 @@ export function Log({ entries, lab, short = false }: { entries: Entry[]; lab: La
                 )}
                 <small>{short ? relative(e.createdAt) : date(e.createdAt, true)}</small>
               </div>
-              <b>{lab.label('title', e.title)}</b>
+              <b>
+                <Stations lab={lab} record={e} />
+                {lab.label('title', e.title)}
+              </b>
               <small>
                 {lab.label('title', name)}
                 {!short && ' · ' + author(e.author)}
@@ -582,6 +590,7 @@ export function EntryArticle({ lab, entry: e, close }: { lab: Lab; entry: Entry;
           </a>
         )}
       </div>
+      <Stations lab={lab} record={e} full />
       <h2 className="posttitle">{lab.label('title', e.title)}</h2>
       <small>
         {author(e.author)} · {date(e.createdAt, true)}
@@ -779,6 +788,8 @@ export function ViewPanel({ lab, panel, close }: { lab: Lab; panel: Panel; close
 }
 export function entryMatches(lab: Lab, query: string) {
   const term = norm(query)
+  const code = lab.hasStations ? stationQuery(query) : undefined
+  if (code) return (e: Entry) => lab.stations(e).includes(code)
   const conversations = new Set<string>()
   if (term)
     for (const post of lab.data.discussions ?? []) {
@@ -801,12 +812,22 @@ export function entryMatches(lab: Lab, query: string) {
 
 export function SearchPanel({ lab, close }: { lab: Lab; close: () => void }) {
   const [q, setQ] = useState('')
+  const code = lab.hasStations ? stationQuery(q) : undefined
   const match = (s: string) => norm(s).includes(norm(q))
   const studies = lab.studies.filter((s) =>
-    match(lab.terms('title', s.title) + ' ' + lab.terms('topic', s.topic) + ' ' + s.question),
+    code
+      ? lab.stations(s).includes(code)
+      : match(lab.terms('title', s.title) + ' ' + lab.terms('topic', s.topic) + ' ' + s.question),
   )
-  const entries = lab.data.entries.filter(entryMatches(lab, q)).slice(0, 20)
-  const files = lab.data.files.filter((f) => match(f.name)).slice(0, 20)
+  const entries = lab.data.entries.filter(entryMatches(lab, q)).slice(0, code ? undefined : 20)
+  const reports = code
+    ? lab.data.assessments.flatMap((a) => {
+        if (!lab.stations(a).includes(code)) return []
+        const entry = lab.data.entries.find((e) => e.id === a.entryId)
+        return entry ? [{ a, entry }] : []
+      })
+    : []
+  const files = code ? [] : lab.data.files.filter((f) => match(f.name)).slice(0, 20)
   return (
     <Modal title={t('Buscar en el laboratorio', 'Search the lab', 'Labor durchsuchen')} close={close}>
       <div className="pad searchresults">
@@ -816,22 +837,41 @@ export function SearchPanel({ lab, close }: { lab: Lab; close: () => void }) {
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder={t(
-            'Estudios, entradas, archivos…',
-            'Studies, entries, files…',
-            'Studien, Einträge, Dateien…',
+            'Estaciones, estudios, entradas, archivos…',
+            'Stations, studies, entries, files…',
+            'Stationen, Studien, Einträge, Dateien…',
           )}
         />
         {[
           ...studies.map((s) => (
             <button className="result" key={s.id} onClick={() => lab.go('/study/' + s.id)}>
               <StudyIcon study={s} />
-              {lab.label('title', s.title)}
+              <span>
+                <Stations lab={lab} record={s} />
+                {lab.label('title', s.title)}
+              </span>
             </button>
           )),
           ...entries.map((e) => (
             <button className="result" key={e.id} onClick={() => lab.show({ mode: 'read', entry: e })}>
               <EntryIcon entry={e} />
-              {lab.label('title', e.title)}
+              <span>
+                <Stations lab={lab} record={e} />
+                {lab.label('title', e.title)}
+              </span>
+            </button>
+          )),
+          ...reports.map(({ a, entry }) => (
+            <button
+              className="result"
+              key={'assessment-' + a.id}
+              onClick={() => lab.go('/umf/' + entry.studyId)}
+            >
+              <FileText size={17} />
+              <span>
+                <Stations lab={lab} record={a} />
+                UMF {a.umfVersion} · {lab.label('title', entry.title)}
+              </span>
             </button>
           )),
           ...files.map((f) => (
@@ -842,7 +882,7 @@ export function SearchPanel({ lab, close }: { lab: Lab; close: () => void }) {
             </a>
           )),
         ]}
-        {!studies.length && !entries.length && !files.length && (
+        {!studies.length && !entries.length && !reports.length && !files.length && (
           <Empty>{t('Sin resultados', 'No results', 'Keine Treffer')}</Empty>
         )}
       </div>

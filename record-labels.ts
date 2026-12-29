@@ -1,3 +1,10 @@
+import {
+  readStationRow,
+  stationKey,
+  type StationRow,
+  type StationRecord,
+  type Station,
+} from './stations.ts'
 // Optional display text. An exact match is required, so editing a record cannot
 // silently retain an old translation. Never merge a label into the saved record.
 const fields = [
@@ -22,11 +29,16 @@ const fields = [
 type Field = (typeof fields)[number]
 type Row = { field: Field; original: string; es?: string; en?: string; de?: string }
 
-export function readLabels(input: unknown): Row[] {
+export function readLabels(input: unknown): (Row | StationRow)[] {
   if (!Array.isArray(input) || input.length > 5000) return []
-  const rows: Row[] = []
+  const rows: (Row | StationRow)[] = []
   const text = (s: unknown) => (typeof s === 'string' && s.length <= 8192 && s.trim() ? s : undefined)
   for (const item of input) {
+    if (item?.field === 'stations') {
+      const row = readStationRow(text(item.original) ?? '', item.codes)
+      if (row) rows.push(row)
+      continue
+    }
     if (!item || !fields.includes(item.field)) continue
     const original = text(item.original)
     const es = ['mapTitle', 'mapHint', 'sourceName', 'sourceMethod', 'readingNote'].includes(item.field)
@@ -45,7 +57,12 @@ const sourceKey = (s: SourceRef, field: 'name' | 'method') => JSON.stringify([s.
 
 export function indexLabels(input: unknown) {
   const byField = new Map<Field, Map<string, Row>>()
+  const stations = new Map<string, Station[]>()
   for (const row of readLabels(input)) {
+    if (row.field === 'stations') {
+      stations.set(row.original, row.codes)
+      continue
+    }
     let index = byField.get(row.field)
     if (!index) {
       index = new Map()
@@ -54,6 +71,10 @@ export function indexLabels(input: unknown) {
     index.set(row.original, row)
   }
   return (lang: 'es' | 'en' | 'de') => ({
+    hasStations: stations.size > 0,
+    stations(record: StationRecord) {
+      return stations.get(stationKey(record)) ?? []
+    },
     label(field: Field, value = '') {
       return lang === 'es' ? value : (byField.get(field)?.get(value)?.[lang] ?? value)
     },

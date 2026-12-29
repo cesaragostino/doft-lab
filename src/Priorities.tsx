@@ -1,3 +1,4 @@
+import { Stations } from './Stations'
 import { useState } from 'react'
 import { ArrowUp, ArrowDown, Plus, Minus, Target, ArrowRight, ListOrdered, Pencil } from 'lucide-react'
 import type { AgendaItem, Study } from '../shared'
@@ -19,6 +20,7 @@ export function FocusCard({ lab, items }: { lab: Lab; items: AgendaItem[] }) {
         {focusName()}
       </div>
       <a className="focus-title" href={'#/study/' + study.id}>
+        <Stations lab={lab} record={study} />
         {lab.label('title', study.title)}
       </a>
       {first.reason && <p>{localizedMarkdown(first.reason)}</p>}
@@ -138,7 +140,10 @@ export function PlanEditor({
               <div className="plan-item" key={id}>
                 <div className="plan-line">
                   <span className="priority-n">{i + 1}</span>
-                  <b>{title(id)}</b>
+                  <b>
+                    <Stations lab={lab} record={byId.get(id)} />
+                    {title(id)}
+                  </b>
                   <div className="plan-controls">
                     {focusButton(id, focus)}
                     <button
@@ -202,7 +207,10 @@ export function PlanEditor({
           )}
           {remaining.map((s) => (
             <div key={s.id} className="plan-item plan-line">
-              <b>{title(s.id)}</b>
+              <b>
+                <Stations lab={lab} record={s} />
+                {title(s.id)}
+              </b>
               <div className="plan-controls">
                 {focusButton(s.id, false)}
                 <button

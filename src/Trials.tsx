@@ -1,3 +1,4 @@
+import { Stations } from './Stations'
 import { useEffect, useRef, useState } from 'react'
 import { BookOpenText, ChevronDown, FlaskConical, Lock, MessagesSquare, Link2 } from 'lucide-react'
 import type { Entry, Study } from '../shared'
@@ -36,6 +37,7 @@ function TrialRow({
     return () => cancelAnimationFrame(frame)
   }, [selected])
   const id = 'trial-' + entry.id
+  const title = lab.label('title', entry.title)
   return (
     <div className="trial-row" ref={ref}>
       <h3>
@@ -47,14 +49,17 @@ function TrialRow({
           onClick={toggle}
         >
           <span className="trial-number">
-            {lab.data.reviewer ? (
+            {lab.data.reviewer || /^\d+\s*·/.test(title) ? (
               <FlaskConical size={15} aria-hidden />
             ) : (
               String(number).padStart(2, '0')
             )}
           </span>
           <span className="trial-text">
-            <strong>{lab.label('title', entry.title)}</strong>
+            <strong>
+              <Stations lab={lab} record={entry} full={expanded} />
+              {title}
+            </strong>
             {entry.trialSummary && <span>{localizedMarkdown(entry.trialSummary)}</span>}
           </span>
           <span className="trial-tags">
@@ -282,7 +287,10 @@ export function RecentThreads({ lab }: { lab: Lab }) {
             <a key={id} className="entry" href={'#/journal/' + id}>
               <MessagesSquare size={17} aria-hidden />
               <div className="flexible">
-                <b>{lab.label('title', entry.title)}</b>
+                <b>
+                  <Stations lab={lab} record={entry} />
+                  {lab.label('title', entry.title)}
+                </b>
                 <small>
                   {author(post.author)} · {relative(post.createdAt)}
                 </small>

@@ -160,3 +160,49 @@ test('glossary skips malformed terms without hiding valid ones or reserving thei
   assert.deepEqual(readGlossary(invalid, true), [])
   assert.deepEqual(readGlossary([...invalid, term]), [{ ...term, tags: [] }])
 })
+
+test('station tags use the record identity, never the title or the parent study', () => {
+  const raw = [
+    { field: 'stations', original: JSON.stringify(['study', 'x', 2]), codes: ['E10', 'E1', 'E1'] },
+    { field: 'stations', original: JSON.stringify(['entry', 'x']), codes: ['E7'] },
+    { field: 'stations', original: JSON.stringify(['assessment', 'x']), codes: ['E3', 'E9'] },
+  ]
+  const st = { id: 'x', title: 'A', revision: 2 }
+  for (const language of ['es', 'en', 'de']) {
+    const c = indexLabels(readLabels(raw))(language)
+    assert.equal(c.hasStations, true)
+    assert.deepEqual(c.stations(st), ['E1', 'E10'])
+    assert.deepEqual(c.stations({ ...st, revision: 3 }), [])
+    assert.deepEqual(c.stations({ ...st, kind: 'experiment', studyId: 'x' }), ['E7'])
+    assert.deepEqual(c.stations({ ...st, id: 'y', kind: 'experiment', studyId: 'x' }), [])
+    assert.deepEqual(c.stations({ id: 'x', entryId: 'x' }), ['E3', 'E9'])
+    assert.equal(c.label('title', st.title), 'A')
+  }
+})
+test('invalid station metadata fails closed while translations survive', async () => {
+  const { stationQuery } = await import('../stations.ts')
+  const row = { field: 'stations', original: '["entry","id"]', codes: ['E10'] }
+  const translation = { field: 'title', original: 'Red', en: 'Network', de: 'Netz' }
+  const invalid = [
+    ...[
+      'null',
+      '[123]',
+      'x',
+      '["study","id"]',
+      '["study","id",0]',
+      '["entry","id",1]',
+      '["other","id"]',
+    ].map((original) => ({ ...row, original })),
+    ...[['E11'], ['E1', 'unknown'], [], null, 'E1', Array(11).fill('E2')].map((codes) => ({
+      ...row,
+      codes,
+    })),
+  ]
+  assert.deepEqual(readLabels([...invalid, translation]), [translation])
+  assert.equal(indexLabels(invalid)('es').hasStations, false)
+  assert.equal(stationQuery(' e10 '), 'E10')
+  assert.equal(stationQuery('#E1'), 'E1')
+  assert.equal(stationQuery('E100'), undefined)
+  assert.equal(stationQuery('test E1'), undefined)
+  assert.equal(stationQuery('S2'), undefined)
+})

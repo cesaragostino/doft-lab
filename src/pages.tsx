@@ -1,3 +1,5 @@
+import { Stations } from './Stations'
+import { stationQuery } from '../stations'
 import { OutcomeBadge, OutcomeFilters } from './StudyOutcome'
 import { Trials, RecentThreads } from './Trials'
 import { useState } from 'react'
@@ -167,6 +169,7 @@ export function Overview({ lab, ideas, browser }: { lab: Lab; ideas: Ideas; brow
                     {showFocus
                       ? focusName()
                       : t('Estudio destacado', 'Featured study', 'Hervorgehobene Studie')}
+                    <Stations lab={lab} record={featured} />
                   </>
                 ) : (
                   t('DOFT Lab · Investigación', 'DOFT Lab · Research', 'DOFT Lab · Forschung')
@@ -306,6 +309,7 @@ export function PendingIdeas({
   const choicesToOrder = lab.studies.filter((s) => ideas.origins.has(s.id) && !ideas.work.has(s.id))
   const [query, setQuery] = useState('')
   const search = norm(query)
+  const code = lab.hasStations ? stationQuery(query) : undefined
   const choices = [
     {
       href: '#/pending',
@@ -327,28 +331,30 @@ export function PendingIdeas({
       if (!origin || !!entry !== done) return []
       const priority = ideas.priorities.get(study.id)
       if (
-        search &&
-        !norm(
-          [
-            lab.terms('title', study.title),
-            lab.terms('topic', study.topic),
-            study.question,
-            lab.terms('title', origin.title),
-            lab.terms('topic', origin.topic),
-            author(origin.author),
-            priority?.reason,
-            lab.terms('title', entry?.title),
-          ].join(' '),
-        ).includes(search)
+        code
+          ? !lab.stations(study).includes(code)
+          : search &&
+            !norm(
+              [
+                lab.terms('title', study.title),
+                lab.terms('topic', study.topic),
+                study.question,
+                lab.terms('title', origin.title),
+                lab.terms('topic', origin.topic),
+                author(origin.author),
+                priority?.reason,
+                lab.terms('title', entry?.title),
+              ].join(' '),
+            ).includes(search)
       )
         return []
       return [{ study, origin, entry, priority, started: lab.progress.get(study.id)?.started }]
     })
     .sort((a, b) => (a.priority?.rank ?? Infinity) - (b.priority?.rank ?? Infinity))
   const searchHint = t(
-    'Buscar por título, origen o tema…',
-    'Search by title, origin or topic…',
-    'Titel, Herkunft oder Thema…',
+    'Buscar por estación, título, origen o tema…',
+    'Search by station, title, origin or topic…',
+    'Station, Titel, Herkunft oder Thema…',
   )
   return (
     <>
@@ -451,7 +457,10 @@ export function PendingIdeas({
                 )}
                 <div className="idea-text">
                   {priority?.focus && <strong className="focus-caption">{focusName()}</strong>}
-                  <b>{lab.label('title', study.title)}</b>
+                  <b>
+                    <Stations lab={lab} record={study} />
+                    {lab.label('title', study.title)}
+                  </b>
                   <OutcomeBadge study={study} />
                   {started && !done && (
                     <span className="dev-line">
@@ -485,6 +494,7 @@ export function PendingIdeas({
 export function Collection({ lab, page, st }: { lab: Lab; page: Page; st?: Study }) {
   const [query, setQuery] = useState('')
   const [option, setOption] = useState('')
+  const code = lab.hasStations && page !== 'files' ? stationQuery(query) : undefined
   const match = (s: string) => norm(s).includes(norm(query))
   const studies = lab.studies.filter((s) => !st || s.id === st.id)
   const names = new Map(studies.map((s) => [s.id, lab.terms('title', s.title)]))
@@ -502,13 +512,15 @@ export function Collection({ lab, page, st }: { lab: Lab; page: Page; st?: Study
   const list = studies.filter(
     (s) =>
       matchesStudy(s) &&
-      match(lab.terms('title', s.title) + ' ' + lab.terms('topic', s.topic) + ' ' + s.question),
+      (code
+        ? lab.stations(s).includes(code)
+        : match(lab.terms('title', s.title) + ' ' + lab.terms('topic', s.topic) + ' ' + s.question)),
   )
   const matchesEntry = entryMatches(lab, query)
   const entries = baseEntries.filter(
     (e) =>
       (!option || (page === 'findings' ? e.verdict : e.kind) === option) &&
-      (matchesEntry(e) || match(names.get(e.studyId) ?? '')),
+      (matchesEntry(e) || (!code && match(names.get(e.studyId) ?? ''))),
   )
   const full =
     page === 'files' ? baseFiles.length : page === 'studies' ? studies.length : baseEntries.length
@@ -649,7 +661,10 @@ export function Details({
         {lab.label('topic', st.topic) || t('Sin tema', 'No topic', 'Ohne Thema')}
       </div>
       <div className="heading">
-        <h1>{lab.label('title', st.title)}</h1>
+        <div>
+          <Stations lab={lab} record={st} full />
+          <h1>{lab.label('title', st.title)}</h1>
+        </div>
         <div className="inline actions">
           <button
             className={'icon ' + (pinned ? 'pinned' : '')}

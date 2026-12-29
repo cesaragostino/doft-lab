@@ -1,3 +1,4 @@
+import { Stations } from './Stations'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Plus, Link2, ChevronRight, ClipboardCheck } from 'lucide-react'
 import {
@@ -325,12 +326,16 @@ function EvidenceDialog({
     </Modal>
   )
 }
-function AssessmentRow({ a, label }: { a: Assessment; label: Lab['label'] }) {
+function AssessmentRow({ a, lab }: { a: Assessment; lab: Lab }) {
+  const { label } = lab
   const l = evidenceLabels(t)
   return (
     <section className="ev-assessment">
       <div className="ev-row">
-        <strong>{l[a.result]}</strong>
+        <strong>
+          <Stations lab={lab} record={a} />
+          {l[a.result]}
+        </strong>
         <small>
           UMF {a.umfVersion} · #{a.edition} · {date(a.createdAt, true)} · {author(a.author)}
         </small>
@@ -437,7 +442,10 @@ function Report({
               {latest ? t('Nueva evaluación', 'New assessment', 'Neue Bewertung') : reviewTitle()}
             </button>
           </div>
-          <h2>{lab.label('title', e.title)}</h2>
+          <h2>
+            <Stations lab={lab} record={e} />
+            {lab.label('title', e.title)}
+          </h2>
           <details>
             <summary>
               {t('Lectura del Lab', 'Lab interpretation', 'Laborbefund')} · {verdictName[e.verdict!]}
@@ -445,7 +453,7 @@ function Report({
             <Markdown value={e.body} />
           </details>
           {latest ? (
-            <AssessmentRow label={lab.label} a={latest} />
+            <AssessmentRow lab={lab} a={latest} />
           ) : (
             <p>
               {l.pending}
@@ -459,7 +467,7 @@ function Report({
                 {previous.length}
               </summary>
               {previous.map((a) => (
-                <AssessmentRow label={lab.label} key={a.id} a={a} />
+                <AssessmentRow lab={lab} key={a.id} a={a} />
               ))}
             </details>
           )}
