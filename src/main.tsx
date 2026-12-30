@@ -194,9 +194,18 @@ function App() {
   }
   const close = () => setPanel(undefined)
   const go = (to: string) => {
-    window.location.hash = to
     openMenu(false)
     close()
+    const fromReader = panel?.mode === 'read' || panel?.mode === 'search'
+    if (fromReader && window.location.hash === '#' + to) {
+      // Reopening the current page skips hashchange. Wait for the dialog to release focus.
+      requestAnimationFrame(() => {
+        document.getElementById('study-title')?.focus({ preventScroll: true })
+        window.scrollTo(0, 0)
+      })
+    } else {
+      window.location.hash = to
+    }
   }
   const show = (p: Panel) => {
     openMenu(false)

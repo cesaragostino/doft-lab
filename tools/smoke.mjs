@@ -498,6 +498,7 @@ try {
       mock.sourceLinks.push({ ...link, sourceId })
     }
     const study = mock.studies.find((s) => s.id === ideaId)
+    mock.entries.push({ ...note, id: 'orphan', studyId: 'missing', title: 'Nota sin estudio' })
     mock.history.push({ ...study, status: 'active' })
     study.revision++
     mock.entries.find((e) => e.id === experiment.id).body =
@@ -542,6 +543,43 @@ try {
   assert.deepEqual(failures, [])
   console.log('OK · entradas bilingües, enlaces directos y experimentos anteriores a la idea')
   console.log('OK · la nota mantiene la idea pendiente y el experimento la realiza sin aprobaciones')
+
+  await page.goto('http://127.0.0.1:8791/#/journal')
+  await button('Buscar')
+  await page.fill('dialog input', 'Nota sin estudio')
+  await click('dialog .result')
+  assert.ok(await page.getByRole('button', { name: 'Estudio no disponible' }).isDisabled())
+  assert.equal(await page.locator('dialog a[href^="#/study/"]').count(), 0)
+  await button('Cerrar')
+  const noteRow = page.locator('.entry').filter({ hasText: note.title })
+  await noteRow.click()
+  await button('Ver estudio')
+  await page.waitForURL('**/#/study/' + ideaId)
+  const studyHeading = page.getByRole('heading', { name: ideaTitle, exact: true })
+  await studyHeading.waitFor()
+
+  // The study's default journal already has the destination URL. Only explicit navigation scrolls.
+  await page.setViewportSize({ width: 390, height: 500 })
+  await noteRow.click()
+  const offset = await page.evaluate(() => scrollY)
+  assert.ok(offset > 0)
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('dialog', { state: 'detached' })
+  assert.equal(await page.evaluate(() => scrollY), offset)
+  for (const target of [
+    page.getByRole('button', { name: 'Ver estudio' }),
+    page.locator('dialog').getByRole('link', { name: ideaTitle }),
+  ]) {
+    await noteRow.click()
+    assert.ok((await page.evaluate(() => scrollY)) > 0)
+    await target.click()
+    await page.waitForFunction(() => scrollY === 0 && document.activeElement?.tagName === 'H1')
+    assert.equal(await page.locator('dialog').count(), 0)
+    const bounds = await studyHeading.boundingBox()
+    assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= 500)
+  }
+  await page.setViewportSize({ width: 1280, height: 900 })
+  console.log('OK · abrir estudio desde la bitácora general y la propia, y nota sin estudio')
 
   // Discard both synthetic read-only routes before writing to the disposable workspace.
   await page.unroute('**/api/state')

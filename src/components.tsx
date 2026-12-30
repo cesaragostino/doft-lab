@@ -573,17 +573,26 @@ export function EntryArticle({ lab, entry: e, close }: { lab: Lab; entry: Entry;
     <article className={close ? 'pad' : 'box pad standalone-entry'}>
       <div className="inline">
         <EntryIcon entry={e} />
-        <a href={'#/study/' + e.studyId} onClick={close}>
-          {lab.label('title', st?.title)}
-        </a>
+        {st && (
+          <a
+            href={'#/study/' + st.id}
+            onClick={(event) => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+              event.preventDefault()
+              lab.go('/study/' + st.id)
+            }}
+          >
+            {lab.label('title', st.title)}
+          </a>
+        )}
         <VerdictTag entry={e} />
-        {e.kind === 'experiment' && (
+        {st && e.kind === 'experiment' && (
           <a className="link" href={'#/study/' + e.studyId + '/trials/' + e.id} onClick={close}>
             <FlaskConical size={16} />
             {trialsName()}
           </a>
         )}
-        {lab.data.files.some((f) => f.studyId === e.studyId) && (
+        {st && lab.data.files.some((f) => f.studyId === e.studyId) && (
           <a className="link" href={'#/repo/' + e.studyId} onClick={close}>
             <FolderGit2 size={16} />
             {t('Repositorio', 'Repository', 'Repository')}
@@ -623,6 +632,7 @@ export function ViewPanel({ lab, panel, close }: { lab: Lab; panel: Panel; close
   }
   if (panel.mode === 'read') {
     const e = panel.entry
+    const hasStudy = d.studies.some((s) => s.id === e.studyId)
     return (
       <Modal title={kindName[e.kind]} wide withLanguage close={close}>
         <EntryArticle lab={lab} entry={e} close={close} />
@@ -634,10 +644,16 @@ export function ViewPanel({ lab, panel, close }: { lab: Lab; panel: Panel; close
             <FileDown />
             {t('Descargar', 'Download', 'Herunterladen')}
           </button>
-          <button className="primary" onClick={() => lab.go('/study/' + e.studyId)}>
-            {t('Ver estudio', 'Open study', 'Studie öffnen')}
-            <ArrowRight />
-          </button>
+          {hasStudy ? (
+            <button className="primary" onClick={() => lab.go('/study/' + e.studyId)}>
+              {t('Ver estudio', 'Open study', 'Studie öffnen')}
+              <ArrowRight />
+            </button>
+          ) : (
+            <button className="secondary" disabled>
+              {t('Estudio no disponible', 'Study unavailable', 'Studie nicht verfügbar')}
+            </button>
+          )}
         </footer>
       </Modal>
     )

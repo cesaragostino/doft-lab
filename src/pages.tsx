@@ -663,7 +663,9 @@ export function Details({
       <div className="heading">
         <div>
           <Stations lab={lab} record={st} full />
-          <h1>{lab.label('title', st.title)}</h1>
+          <h1 id="study-title" tabIndex={-1}>
+            {lab.label('title', st.title)}
+          </h1>
         </div>
         <div className="inline actions">
           <button
